@@ -7,6 +7,9 @@
 
 ## User Scenarios & Testing
 
+### US7 — Identify scan candidates and inspect actual manufacturer data (P1)
+Owner's report shows only manufacturer0x005d, but the v3 app incorrectly selects absent0x0046. Choose a manufacturer actually present, support0x005d only when the existing known payload layout validates, and explicitly label candidate discovery evidence (name-only versus recognized layout). Do not infer physical product from chipset/company ID. Unknown bytes resembling a project code are insufficient for discovery without a validated payload. A separately confirmed full manufacturer-data clipboard export may include serial bytes for debugging; normal reports still omit them. No connection or vendor commands for either report. Owner can attempt power-off/on isolation or a near/far signal comparison; neither name nor signal alone verifies ownership. Owner no longer has the official app, so app-only shutdown is not a prerequisite.
+
 ### US6 — Keep recorder identity across changing addresses (P1)
 Owner reports continuously changing MAC addresses. Use a validated manufacturer serial fingerprint for scan deduplication, token lookup and future download/source identity; use current MAC only for transport. Include the fingerprint in diagnostics to verify stability remotely. Invalid/missing serial must be explicit, never group by model/name/firmware. Preserve existing MAC-based files/preferences; do not guess a migration or merge originals across devices. A stable fingerprint is an unauthenticated advertised identity, not proof of ownership.
 

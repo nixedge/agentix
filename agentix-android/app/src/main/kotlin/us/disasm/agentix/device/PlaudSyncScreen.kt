@@ -58,6 +58,7 @@ fun PlaudSyncActions(device: RecorderAdvertisement, controller: PlaudSyncControl
     var editing by remember(device.identity) { mutableStateOf(!controller.hasToken(device.identity)) }
     var message by remember(device.identity) { mutableStateOf<String?>(null) }
     var confirmSwitch by remember(device.identity) { mutableStateOf(false) }
+    var confirmRaw by remember(device.identity) { mutableStateOf(false) }
     val context = LocalContext.current
     androidx.compose.foundation.text.selection.SelectionContainer {
         Text(device.advertisementReport, style = MaterialTheme.typography.bodySmall)
@@ -66,11 +67,23 @@ fun PlaudSyncActions(device: RecorderAdvertisement, controller: PlaudSyncControl
         context.getSystemService(android.content.ClipboardManager::class.java)
             .setPrimaryClip(android.content.ClipData.newPlainText("Plaud advertisement diagnostics", device.advertisementReport))
     }) { Text("Copy advertisement report") }
+    TextButton(onClick = { confirmRaw = true }) { Text("Copy full advertisement data") }
+    if (confirmRaw) AlertDialog(
+        onDismissRequest = { confirmRaw = false },
+        title = { Text("Copy full manufacturer data?") },
+        text = { Text("This diagnostic includes raw Bluetooth manufacturer bytes and may contain the recorder serial number. Copy it only if you want to share those bytes for diagnosis. It includes only broadcast manufacturer data, without audio or app-stored binding tokens.") },
+        confirmButton = { TextButton(onClick = {
+            confirmRaw = false
+            context.getSystemService(android.content.ClipboardManager::class.java)
+                .setPrimaryClip(android.content.ClipData.newPlainText("Full manufacturer advertisement data", device.fullAdvertisementReport))
+        }) { Text("Copy full data") } },
+        dismissButton = { TextButton(onClick = { confirmRaw = false }) { Text("Cancel") } },
+    )
     if (!device.identity.startsWith("serial:")) Text("Stable recorder identity is unavailable. Saved setup and partial downloads are tied to this address and may not survive address changes.")
     Button(enabled = !controller.busy, onClick = { scanner.stop(); controller.inspect(device.address) }) { Text("Read device information") }
     Text("Reads firmware and model over Bluetooth. No binding token is needed. Missing values are reported as unavailable.", style = MaterialTheme.typography.bodySmall)
     if (editing) {
-        Text("This recorder was paired with the Plaud app. Enter its existing 32-character binding token to preserve that binding. This is not your server token or Plaud password.")
+        Text("First identify this candidate as your recorder. If it was paired with the Plaud app, enter its existing 32-character binding token to preserve that binding. This is not your server token or Plaud password.")
         OutlinedTextField(
             value = token,
             onValueChange = { token = it; message = null },

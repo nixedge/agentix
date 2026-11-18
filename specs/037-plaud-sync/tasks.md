@@ -23,3 +23,5 @@
 - [x] T021 [US5] Build/check/sign advertisement debug APK, update handoff with real GATT evidence and laptop collection steps, then commit.
 - [x] T022 [US6] Separate advertised identity from current MAC throughout scanning, token lookup and download storage; verify isolation/resume and keep legacy files untouched.
 - [x] T023 [US6] Build/test/sign updated debug APK, add identity fingerprint collection to handoff and commit.
+- [x] T024 [US7] Select actual manufacturer payloads, report discovery confidence, reject project-byte false positives, and add separately confirmed bounded raw advertisement copy; tests for0x005d and selection/unknown layouts.
+- [x] T025 [US7] Build/check/sign candidate-diagnostics APK, document isolation test and results, update handoff and commit.

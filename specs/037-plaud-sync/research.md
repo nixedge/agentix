@@ -1,5 +1,13 @@
 # Research — 2026-11-17
 
+## Actual manufacturer selection and candidate confidence — 2026-11-18
+
+Owner's report collected00:03:40Z, API37, RSSI−87dBm shows only company0x005d but our v3 report tried absent0x0046. This is a scanner-selection bug: it discarded actual manufacturer bytes before parsing. [Bluetooth SIG assigned numbers](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Assigned_Numbers/out/en/index-en.html) identifies0x005d as Realtek. This does not prove or disprove that the peripheral is the owner's Plaud. The current report has no payload bytes, so its layout and firmware cannot be inferred.
+
+V4 chooses an actual entry and prefers a validated known layout over an invalid nominally preferred company. Realtek is accepted only through existing bounded layout checks, not a speculative new protocol. Name-only candidates are explicit. Manufacturer bytes coincidentally resembling a project code no longer qualify for discovery. Unknown layouts stay unavailable; a separate on-phone confirmation permits a bounded raw manufacturer-only clipboard export (may include serial). Normal report remains redacted.
+
+Owner no longer has the official Plaud app. Official [Plaud Note shutdown instructions](https://support.plaud.ai/hc/en-us/articles/50963293893913-Turn-on-the-device) use Device Settings→Auto power off→Power off now. Do not invent a power-button shutdown or require reinstall/rebinding for diagnosis. Offer near/far signal comparison with the phone stationary as supporting evidence; proximity alone is not authenticated device identity. The isolation result remains pending.
+
 ## Owner-observed GATT result and approved advertisement diagnostics
 
 Owner's v1 report collected2026-11-17T21:06:29Z on Android API37 confirms services1800/1801/1910/180F with command2BB1 properties0x0c and notify2BB0 properties0x10; Device Information180A is absent. All standard firmware/model reads therefore correctly report unavailable. This establishes GATT discovery, not firmware or sync compatibility. Owner explicitly approved advertisement diagnostics after this result.

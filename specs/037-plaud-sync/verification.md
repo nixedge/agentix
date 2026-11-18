@@ -1,5 +1,13 @@
 # Verification — 2026-11-17
 
+## Candidate/manufacturer v4 follow-up — 2026-11-18
+
+Owner's00:03:40Z report showed only company0x005d but v3 attempted absent0x0046. Fixed actual-entry selection and added0x005d only through the existing guarded format parser. Name-only versus recognized-layout discovery is explicit; incidental project-like bytes no longer qualify on their own. A separate on-phone confirmation permits full manufacturer data copy bounded to8 entries/512bytes each; normal diagnostics remain redacted. Company ID is not product verification. Owner has no official app; no shutdown/reinstall/rebinding requirement for passive diagnostics. Real peripheral identity, payload layout and firmware remain unresolved.
+
+`nix build -L .#agentix-android --out-link result-037-candidate` passed with84 JVM tests, lint0errors (22warnings/8hints) and independent FFmpeg decode. Three new tests cover selecting actually present0x005d, preferring a valid layout over invalid nominal makers, unavailable unknown Realtek data, confidence labels and bounded raw export/redaction. Existing discovery test now rejects project-byte false positives.
+
+Output `/nix/store/6q4q40lhh09skxnpwxr25gfynzl615qa-agentix-android-0.1.0`; log `/tmp/agentix-037-candidate.log`. Same-owner-key signature and16KiB alignment verified for `/home/sam/home/agentix/.android-state/apks/agentix-android-037-candidate.apk`, SHA256 `7bfe252cdd94badf1b3adae4157bc294d4a9a59ea96d02eb1298919a3cbed33e`; signing log `/tmp/agentix-037-candidate-sign.log`. Source bundle and current collection instructions are in root handoff. No physical read/upload/deployment performed here; backend unchanged.
+
 ## Rotating-address identity v3 follow-up
 
 Owner reports continuously changing scan MACs; the reason is unverified. Inspection confirmed MAC was used for card deduplication, token keys and download identity. These now use validated advertised project/serial fingerprints when available, keeping the latest MAC only for connection. Compose card state is keyed by identity. Missing identity explicitly remains address-only. No automatic merging/migration/deletion of old MAC-keyed files or preferences.

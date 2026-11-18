@@ -2,6 +2,10 @@
 
 ## Firmware check on the owner's laptop
 
+**Candidate diagnostics v4:** use the newest build for reports showing manufacturer0x005d. It selects the manufacturer data actually present, displays why the candidate was discovered, and distinguishes name-only matching from a recognized layout. Company0x005d is not a Plaud product ID. Start with **Copy advertisement report**. If layout remains unavailable, **Copy full advertisement data** asks separately before copying raw manufacturer bytes, which can contain a serial number; there is no connection or vendor command. This provides the evidence needed to investigate an unknown layout without guessing a decoder.
+
+The owner no longer has the official Plaud app. Skip app-only power-off instructions. As an optional isolation check, keep the phone stationary and compare fresh scans with the recorder beside it and several rooms away. A matching signal change supports the identification but is not proof. Do not switch binding merely to identify a scan candidate.
+
 **Identity diagnostics v3:** owner reports continually changing addresses. Install the newer identity build, scan, copy **advertisement report**, then rescan and compare **Recorder identity: serial:…** across address changes. If it stays constant, the app keeps one card and uses that key for token lookup/new partials/imports while connecting to the latest MAC. If identity is unavailable or changes too, return both reports before assuming these results are the same recorder. No grouping by name/model/firmware. Prior MAC-keyed downloads and token preferences remain untouched; this version does not automatically migrate them. Re-enter an existing binding token for the stable identity when needed rather than repeatedly switching binding because an address changed.
 
 The phone and Plaud are with the owner elsewhere. Build/install on that laptop; no ADB connection to this development host is expected.

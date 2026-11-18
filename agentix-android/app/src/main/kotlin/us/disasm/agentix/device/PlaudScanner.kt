@@ -26,6 +26,7 @@ data class RecorderAdvertisement(
     val rssi: Int,
     val projectCode: Int?,
     val advertisementReport: String,
+    val fullAdvertisementReport: String,
 )
 
 class PlaudScanner(private val context: Context) {
@@ -74,21 +75,25 @@ class PlaudScanner(private val context: Context) {
 
     private fun accept(result: ScanResult) {
         val record = result.scanRecord ?: return
-        val manufacturerId = if (record.getManufacturerSpecificData(PlaudAdvertisement.MANUFACTURER_ID) != null) {
-            PlaudAdvertisement.MANUFACTURER_ID
-        } else PlaudAdvertisement.ALTERNATE_MANUFACTURER_ID
-        val payload = record.getManufacturerSpecificData(manufacturerId)
         val manufacturers = record.manufacturerSpecificData
-        val manufacturerIds = (0 until minOf(manufacturers.size(), 8)).joinToString { "0x%04x".format(manufacturers.keyAt(it)) }.ifBlank { "none" }
-        if (!PlaudAdvertisement.matches(record.deviceName, payload)) return
-        val serialIdentity = PlaudAdvertisement.identity(payload, manufacturerId)
+        val payloads = (0 until minOf(manufacturers.size(), 8)).associate { manufacturers.keyAt(it) to manufacturers.valueAt(it).copyOf() }
+        val manufacturerId = PlaudAdvertisement.selectManufacturer(payloads)
+        val payload = manufacturerId?.let { payloads[it] }
+        val selectedId = manufacturerId ?: -1
+        val manufacturerIds = payloads.keys.joinToString { "0x%04x".format(it) }.ifBlank { "none" }
+        if (!PlaudAdvertisement.matches(record.deviceName, payload, selectedId)) return
+        val serialIdentity = PlaudAdvertisement.identity(payload, selectedId)
+        val collected = java.time.Instant.now()
+        val evidence = PlaudAdvertisement.discoveryEvidence(record.deviceName, payload, selectedId)
+        val diagnostic = if (manufacturerId == null) "No manufacturer data present\nAdvertised firmware: unavailable" else PlaudAdvertisement.diagnostic(payload, manufacturerId)
         val device = RecorderAdvertisement(
             result.device.address,
             serialIdentity ?: result.device.address,
             record.deviceName,
             result.rssi,
             PlaudAdvertisement.projectCode(payload),
-            "Plaud advertisement diagnostics v3\nCollected ${java.time.Instant.now()}\nAndroid API ${Build.VERSION.SDK_INT}\nRSSI: ${result.rssi} dBm\nRecorder identity: ${serialIdentity ?: "unavailable; address-only tracking"} (advertised, not authenticated)\nObserved manufacturer IDs: $manufacturerIds\n${PlaudAdvertisement.diagnostic(payload, manufacturerId)}\nPassive scan result; no GATT connection or Plaud commands.",
+            "Plaud candidate diagnostics v4\nCollected $collected\nAndroid API ${Build.VERSION.SDK_INT}\nRSSI: ${result.rssi} dBm\nDiscovery evidence: $evidence\nRecorder identity: ${serialIdentity ?: "unavailable; address-only tracking"} (advertised, not authenticated)\nObserved manufacturer IDs: $manufacturerIds\n$diagnostic\nPassive scan result; no GATT connection or Plaud commands.",
+            "Full manufacturer advertisement data\nCollected $collected\nDiscovery evidence: $evidence\nMay contain recorder serial/identifiers. At most8 entries,512bytes each.\n${PlaudAdvertisement.fullManufacturerReport(payloads)}",
         )
         handler.post {
             if (scanning) {

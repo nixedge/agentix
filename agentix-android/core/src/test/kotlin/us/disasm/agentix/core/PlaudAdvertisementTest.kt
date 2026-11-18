@@ -113,9 +113,44 @@ class PlaudAdvertisementTest {
     }
 
     @Test
-    fun discoversByNameOrKnownCodeWithoutClaimingModelCompatibility() {
+    fun discoversByNameOrValidatedLayoutWithoutClaimingModelCompatibility() {
         assertTrue(PlaudAdvertisement.matches("PLAUD_NOTE", null))
         assertTrue(PlaudAdvertisement.matches("Plaud1234", byteArrayOf(0)))
-        assertTrue(PlaudAdvertisement.matches(null, byteArrayOf(0, 0x78, 0x03)))
+        assertTrue(PlaudAdvertisement.matches(null, advertisement))
+        assertFalse(PlaudAdvertisement.matches(null, byteArrayOf(0, 0x78, 0x03)))
+        assertFalse(PlaudAdvertisement.matches(null, advertisement, 0x1234))
+    }
+
+    @Test
+    fun selectsActualRealtekDataAndPrefersValidatedLayouts() {
+        val realtek = 0x005d
+        assertEquals(realtek, PlaudAdvertisement.selectManufacturer(mapOf(realtek to advertisement)))
+        assertEquals(realtek, PlaudAdvertisement.selectManufacturer(mapOf(0x0059 to byteArrayOf(1), realtek to advertisement)))
+        assertEquals(0x1234, PlaudAdvertisement.selectManufacturer(mapOf(0x1234 to byteArrayOf(1))))
+        assertNull(PlaudAdvertisement.selectManufacturer(emptyMap()))
+        assertTrue(PlaudAdvertisement.diagnostic(advertisement, realtek).contains("Manufacturer 0x005d:"))
+        assertEquals(PlaudAdvertisement.identity(advertisement), PlaudAdvertisement.identity(advertisement, realtek))
+    }
+
+    @Test
+    fun reportsNameOnlyEvidenceWithoutPretendingUnknownRealtekDataIsPlaud() {
+        val unknown = byteArrayOf(7, 8, 9, 10)
+        assertTrue(PlaudAdvertisement.discoveryEvidence("PLAUD candidate", unknown, 0x005d).contains("name starts with PLAUD only"))
+        assertTrue(PlaudAdvertisement.discoveryEvidence(null, advertisement, 0x005d).contains("physical device not verified"))
+        assertTrue(PlaudAdvertisement.diagnostic(unknown, 0x005d).contains("Advertised firmware: unavailable"))
+        assertNull(PlaudAdvertisement.identity(unknown, 0x005d))
+        assertFalse(PlaudAdvertisement.matches(null, unknown, 0x005d))
+    }
+
+    @Test
+    fun fullExportIncludesExplicitRawDataWithinBoundsWhileNormalReportRemainsRedacted() {
+        val full = PlaudAdvertisement.fullManufacturerReport(mapOf(0x005d to advertisement))
+        assertTrue(full.contains("Manufacturer 0x005d:"))
+        assertTrue(full.contains("88 80 00 00 01"))
+        assertFalse(PlaudAdvertisement.diagnostic(advertisement, 0x005d).contains("88 80 00 00 01"))
+        val bounded = PlaudAdvertisement.fullManufacturerReport((1..12).associateWith { ByteArray(513) })
+        assertEquals(8, Regex("Manufacturer 0x").findAll(bounded).count())
+        assertEquals(8, Regex("truncated at512bytes").findAll(bounded).count())
+        assertEquals("No manufacturer data present", PlaudAdvertisement.fullManufacturerReport(emptyMap()))
     }
 }
