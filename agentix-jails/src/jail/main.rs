@@ -57,6 +57,10 @@ struct Args {
     /// Print each command before running it and dump the full bwrap arg list.
     #[arg(long = "debug")]
     debug: bool,
+
+    /// Arguments passed through to claude (after --).
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    claude_args: Vec<OsString>,
 }
 
 // ── gh proxy server ───────────────────────────────────────────────────────────
@@ -512,6 +516,7 @@ fn main() -> Result<()> {
     if args.dangerous {
         b.push("--dangerously-skip-permissions".into());
     }
+    b.extend(args.claude_args.iter().cloned());
 
     if args.debug {
         eprintln!("[debug] bwrap: {bwrap_path}");
