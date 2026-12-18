@@ -80,20 +80,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn idle_accepts_wake_event() {
-        let s = VoiceState::Idle
-            .transition(VoiceEvent::WakeWordDetected)
-            .expect("valid transition");
+    fn idle_accepts_wake_event() -> Result<(), String> {
+        let s = VoiceState::Idle.transition(VoiceEvent::WakeWordDetected)?;
         assert!(matches!(s, VoiceState::WakeWordDetected));
+        Ok(())
     }
 
     #[test]
-    fn recording_to_transcribing_on_silence() {
+    fn recording_to_transcribing_on_silence() -> Result<(), String> {
         let buf = vec![1i16, 2, 3];
-        let s = VoiceState::Recording { buf }
-            .transition(VoiceEvent::SilenceDetected)
-            .expect("valid transition");
+        let s = VoiceState::Recording { buf }.transition(VoiceEvent::SilenceDetected)?;
         assert!(matches!(s, VoiceState::Transcribing { .. }));
+        Ok(())
     }
 
     #[test]
@@ -103,12 +101,12 @@ mod tests {
     }
 
     #[test]
-    fn error_event_always_resets_to_idle() {
+    fn error_event_always_resets_to_idle() -> Result<(), String> {
         let s = VoiceState::AgentThinking {
             transcription: "test".into(),
         }
-        .transition(VoiceEvent::Error("oops".into()))
-        .expect("error event should always be valid");
+        .transition(VoiceEvent::Error("oops".into()))?;
         assert!(matches!(s, VoiceState::Idle));
+        Ok(())
     }
 }

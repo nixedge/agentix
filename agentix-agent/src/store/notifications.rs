@@ -169,30 +169,13 @@ mod tests {
     use super::*;
     use crate::db::AgentDb;
 
-    fn test_db() -> AgentDb {
-        let db = sled::Config::new()
-            .temporary(true)
-            .open()
-            .expect("open temp db");
-        AgentDb {
-            todos: db.open_tree("todos").expect("todos tree"),
-            todos_by_source: db.open_tree("todos_by_source").expect("by_source tree"),
-            notifications: db.open_tree("notifications").expect("notifications tree"),
-            gmail_cursor: db.open_tree("gmail_cursor").expect("gmail_cursor tree"),
-            sessions: db.open_tree("sessions").expect("sessions tree"),
-        }
-    }
-
     #[tokio::test]
-    async fn already_sent_false_then_true_after_mark_sent() {
-        let store = NotificationStore(test_db());
+    async fn already_sent_false_then_true_after_mark_sent() -> anyhow::Result<()> {
+        let store = NotificationStore(AgentDb::temporary()?);
         let kind = NotificationKind::TodoOverdue;
         let ref_id = "todo-123";
 
-        let is_sent = store
-            .already_sent(ref_id, &kind)
-            .await
-            .expect("already_sent");
+        let is_sent = store.already_sent(ref_id, &kind).await?;
         assert!(!is_sent);
 
         store
@@ -202,21 +185,18 @@ mod tests {
                 "Task Overdue".to_owned(),
                 "Your task is overdue".to_owned(),
             )
-            .await
-            .expect("record_attempt");
+            .await?;
 
-        store.mark_sent(&kind, ref_id).await.expect("mark_sent");
+        store.mark_sent(&kind, ref_id).await?;
 
-        let is_sent = store
-            .already_sent(ref_id, &kind)
-            .await
-            .expect("already_sent after mark_sent");
+        let is_sent = store.already_sent(ref_id, &kind).await?;
         assert!(is_sent);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn mark_failed_at_max_retries_returns_ok() {
-        let store = NotificationStore(test_db());
+    async fn mark_failed_at_max_retries_returns_ok() -> anyhow::Result<()> {
+        let store = NotificationStore(AgentDb::temporary()?);
         let kind = NotificationKind::EventReminder;
         let ref_id = "event-456";
 
@@ -227,14 +207,11 @@ mod tests {
                 "Event Reminder".to_owned(),
                 "Event is coming up".to_owned(),
             )
-            .await
-            .expect("record_attempt");
+            .await?;
 
         for _ in 0..5 {
-            store
-                .mark_failed(&kind, ref_id)
-                .await
-                .expect("mark_failed should not error even at max retries");
+            store.mark_failed(&kind, ref_id).await?;
         }
+        Ok(())
     }
 }

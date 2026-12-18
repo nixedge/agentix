@@ -11,6 +11,18 @@ pub struct AgentDb {
 }
 
 impl AgentDb {
+    #[cfg(test)]
+    pub fn temporary() -> anyhow::Result<Self> {
+        let db = sled::Config::new().temporary(true).open()?;
+        Ok(Self {
+            todos: db.open_tree("todos")?,
+            todos_by_source: db.open_tree("todos_by_source")?,
+            notifications: db.open_tree("notifications")?,
+            gmail_cursor: db.open_tree("gmail_cursor")?,
+            sessions: db.open_tree("sessions")?,
+        })
+    }
+
     pub fn open(path: &str) -> anyhow::Result<Self> {
         let db = sled::open(path).with_context(|| format!("opening sled db at {path}"))?;
         Ok(Self {

@@ -120,14 +120,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn to_wav_produces_valid_wav_header() {
+    fn to_wav_produces_valid_wav_header() -> Result<(), Box<dyn std::error::Error>> {
         let samples = vec![0.0f32; 500];
-        let wav = encode_wav(&samples, 24_000).expect("encode_wav should succeed");
+        let wav = encode_wav(&samples, 24_000)?;
         let cursor = Cursor::new(wav);
-        let reader = hound::WavReader::new(cursor).expect("valid WAV header");
+        let reader = hound::WavReader::new(cursor)?;
         let spec = reader.spec();
         assert_eq!(spec.sample_rate, 24_000);
         assert_eq!(spec.channels, 1);
         assert_eq!(spec.sample_format, SampleFormat::Float);
+        Ok(())
     }
 }

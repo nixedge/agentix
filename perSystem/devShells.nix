@@ -37,7 +37,7 @@
     };
 
     devShells.workspace-tests = pkgs.mkShell {
-      packages = with pkgs; [toolchain bubblewrap pkg-config clang cmake ninja libclang.lib onnxruntime openssl alsa-lib protobuf jq];
+      packages = with pkgs; [toolchain bubblewrap pkg-config clang cmake ninja libclang.lib onnxruntime openssl alsa-lib protobuf jq ffmpeg-headless];
       LIBCLANG_PATH = "${pkgs.libclang.lib}/lib";
       CMAKE_GENERATOR = "Ninja";
       ORT_DYLIB_PATH = "${pkgs.onnxruntime}/lib/libonnxruntime.so";
@@ -72,6 +72,7 @@
         alsa-lib
         alsa-lib.dev
         protobuf
+        ffmpeg-headless
         # Ollama
         ollama
         # Python + uv for ingest and MCP server scripts

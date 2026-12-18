@@ -181,7 +181,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn list_events_parses_response() {
+    async fn list_events_parses_response() -> anyhow::Result<()> {
         let server = MockServer::start().await;
 
         Mock::given(method("GET"))
@@ -201,19 +201,17 @@ mod tests {
 
         let time_min = Utc.with_ymd_and_hms(2026, 8, 20, 0, 0, 0).unwrap();
         let time_max = Utc.with_ymd_and_hms(2026, 8, 21, 0, 0, 0).unwrap();
-        let events = client
-            .list_events(time_min, time_max, 10)
-            .await
-            .expect("list_events");
+        let events = client.list_events(time_min, time_max, 10).await?;
 
         assert_eq!(events.len(), 2);
         assert_eq!(events[0].id, "evt1");
         assert_eq!(events[0].summary.as_deref(), Some("Team standup"));
         assert_eq!(events[1].id, "evt2");
+        Ok(())
     }
 
     #[tokio::test]
-    async fn create_event_sends_correct_body() {
+    async fn create_event_sends_correct_body() -> anyhow::Result<()> {
         let server = MockServer::start().await;
 
         Mock::given(method("POST"))
@@ -231,8 +229,7 @@ mod tests {
         let end = Utc.with_ymd_and_hms(2026, 8, 25, 15, 0, 0).unwrap();
         let event = client
             .create_event("Doctor", start, end, Some("Annual checkup"))
-            .await
-            .expect("create_event");
+            .await?;
 
         assert_eq!(event.id, "new_evt");
         assert_eq!(event.summary.as_deref(), Some("Doctor"));
@@ -242,5 +239,6 @@ mod tests {
         let body: serde_json::Value = serde_json::from_slice(&reqs[0].body).unwrap_or_default();
         assert_eq!(body["summary"].as_str(), Some("Doctor"));
         assert_eq!(body["description"].as_str(), Some("Annual checkup"));
+        Ok(())
     }
 }

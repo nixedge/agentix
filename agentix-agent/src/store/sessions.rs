@@ -81,23 +81,9 @@ mod tests {
     use super::*;
     use crate::db::AgentDb;
 
-    fn test_db() -> AgentDb {
-        let db = sled::Config::new()
-            .temporary(true)
-            .open()
-            .expect("open temp db");
-        AgentDb {
-            todos: db.open_tree("todos").expect("todos tree"),
-            todos_by_source: db.open_tree("todos_by_source").expect("by_source tree"),
-            notifications: db.open_tree("notifications").expect("notifications tree"),
-            gmail_cursor: db.open_tree("gmail_cursor").expect("gmail_cursor tree"),
-            sessions: db.open_tree("sessions").expect("sessions tree"),
-        }
-    }
-
     #[tokio::test]
-    async fn prune_removes_old_keeps_recent() {
-        let store = SessionStore(test_db());
+    async fn prune_removes_old_keeps_recent() -> anyhow::Result<()> {
+        let store = SessionStore(AgentDb::temporary()?);
 
         let old_id = Uuid::new_v4();
         let recent_id = Uuid::new_v4();
@@ -105,14 +91,8 @@ mod tests {
         let messages = vec![serde_json::json!({"role": "user", "content": "hello"})];
 
         // Save both sessions
-        store
-            .save(old_id, &messages)
-            .await
-            .expect("save old session");
-        store
-            .save(recent_id, &messages)
-            .await
-            .expect("save recent session");
+        store.save(old_id, &messages).await?;
+        store.save(recent_id, &messages).await?;
 
         // Manually overwrite old session with a very old timestamp via tree directly
         let old_record = serde_json::json!({
@@ -122,26 +102,24 @@ mod tests {
         store
             .0
             .sessions
-            .insert(
-                old_id.as_bytes().to_vec(),
-                serde_json::to_vec(&old_record).expect("serialize"),
-            )
-            .expect("sled insert old");
+            .insert(old_id.as_bytes(), serde_json::to_vec(&old_record)?)?;
 
         // Prune sessions older than 1 day
-        store.prune_older_than_days(1).await.expect("prune");
+        store.prune_older_than_days(1).await?;
 
-        let old_msgs = store.load(old_id).await.expect("load old");
-        let recent_msgs = store.load(recent_id).await.expect("load recent");
+        let old_msgs = store.load(old_id).await?;
+        let recent_msgs = store.load(recent_id).await?;
 
         assert!(old_msgs.is_empty(), "old session should have been pruned");
         assert!(!recent_msgs.is_empty(), "recent session should remain");
+        Ok(())
     }
 
     #[tokio::test]
-    async fn load_missing_returns_empty_vec() {
-        let store = SessionStore(test_db());
-        let msgs = store.load(Uuid::new_v4()).await.expect("load missing");
+    async fn load_missing_returns_empty_vec() -> anyhow::Result<()> {
+        let store = SessionStore(AgentDb::temporary()?);
+        let msgs = store.load(Uuid::new_v4()).await?;
         assert!(msgs.is_empty());
+        Ok(())
     }
 }

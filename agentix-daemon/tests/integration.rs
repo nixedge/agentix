@@ -19,35 +19,27 @@ macro_rules! require_daemon {
             Ok(_) => {}
             Err(_) => {
                 eprintln!("SKIP: daemon not reachable at {}", $url);
-                return;
+                return Ok(());
             }
         }
     };
 }
 
-fn client() -> reqwest::Client {
+fn client() -> Result<reqwest::Client, reqwest::Error> {
     reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(120))
         .build()
-        .unwrap()
 }
 
 // ── Health ────────────────────────────────────────────────────────────────────
 
 #[tokio::test]
-async fn health_returns_ok() {
+async fn health_returns_ok() -> Result<(), reqwest::Error> {
     let url = test_url();
-    let c = client();
+    let c = client()?;
     require_daemon!(c, url);
 
-    let resp: Value = c
-        .get(format!("{url}/health"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let resp: Value = c.get(format!("{url}/health")).send().await?.json().await?;
 
     assert_eq!(resp["status"], "ok", "health.status must be ok");
     assert!(
@@ -62,27 +54,27 @@ async fn health_returns_ok() {
         resp.get("openrouter").is_some(),
         "health must report openrouter"
     );
+    Ok(())
 }
 
 // ── Models list ───────────────────────────────────────────────────────────────
 
 #[tokio::test]
-async fn models_returns_list() {
+async fn models_returns_list() -> Result<(), reqwest::Error> {
     let url = test_url();
-    let c = client();
+    let c = client()?;
     require_daemon!(c, url);
 
     let resp: Value = c
         .get(format!("{url}/v1/models"))
         .send()
-        .await
-        .unwrap()
+        .await?
         .json()
-        .await
-        .unwrap();
+        .await?;
 
     assert_eq!(resp["object"], "list");
     assert!(resp["data"].is_array(), "data must be an array");
+    Ok(())
 }
 
 // ── Local inference (Ollama) ──────────────────────────────────────────────────
@@ -112,16 +104,16 @@ async fn first_ollama_model(c: &reqwest::Client, url: &str) -> Option<String> {
 }
 
 #[tokio::test]
-async fn local_chat_completion_returns_content() {
+async fn local_chat_completion_returns_content() -> Result<(), reqwest::Error> {
     let url = test_url();
-    let c = client();
+    let c = client()?;
     require_daemon!(c, url);
 
     let model = match first_ollama_model(&c, &url).await {
         Some(m) => m,
         None => {
             eprintln!("SKIP: no Ollama models available");
-            return;
+            return Ok(());
         }
     };
 
@@ -133,29 +125,29 @@ async fn local_chat_completion_returns_content() {
             "max_tokens": 16,
         }))
         .send()
-        .await
-        .unwrap();
+        .await?;
 
     assert_eq!(resp.status(), 200, "expected 200 for local chat");
-    let body: Value = resp.json().await.unwrap();
+    let body: Value = resp.json().await?;
     assert_eq!(body["object"], "chat.completion");
     let content = body["choices"][0]["message"]["content"]
         .as_str()
         .unwrap_or("");
     assert!(!content.is_empty(), "response content must not be empty");
+    Ok(())
 }
 
 #[tokio::test]
-async fn local_chat_streaming_returns_sse() {
+async fn local_chat_streaming_returns_sse() -> Result<(), reqwest::Error> {
     let url = test_url();
-    let c = client();
+    let c = client()?;
     require_daemon!(c, url);
 
     let model = match first_ollama_model(&c, &url).await {
         Some(m) => m,
         None => {
             eprintln!("SKIP: no Ollama models available");
-            return;
+            return Ok(());
         }
     };
 
@@ -168,8 +160,7 @@ async fn local_chat_streaming_returns_sse() {
             "stream": true,
         }))
         .send()
-        .await
-        .unwrap();
+        .await?;
 
     assert_eq!(resp.status(), 200);
     let ct = resp
@@ -182,31 +173,25 @@ async fn local_chat_streaming_returns_sse() {
         "streaming response must be SSE, got {ct}"
     );
 
-    let text = resp.text().await.unwrap();
+    let text = resp.text().await?;
     assert!(text.contains("data:"), "SSE body must contain data: lines");
     assert!(text.contains("[DONE]"), "SSE body must end with [DONE]");
+    Ok(())
 }
 
 // ── Anthropic proxy ───────────────────────────────────────────────────────────
 
 #[tokio::test]
-async fn anthropic_proxy_chat_rejects_without_auth() {
+async fn anthropic_proxy_chat_rejects_without_auth() -> Result<(), reqwest::Error> {
     let url = test_url();
-    let c = client();
+    let c = client()?;
     require_daemon!(c, url);
 
-    let health: Value = c
-        .get(format!("{url}/health"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let health: Value = c.get(format!("{url}/health")).send().await?.json().await?;
 
     if health["anthropic_auth"] != "passthrough" {
         eprintln!("SKIP: not in passthrough mode");
-        return;
+        return Ok(());
     }
 
     let resp = c
@@ -217,33 +202,26 @@ async fn anthropic_proxy_chat_rejects_without_auth() {
             "max_tokens": 8,
         }))
         .send()
-        .await
-        .unwrap();
+        .await?;
 
     assert!(
         resp.status() == 401 || resp.status() == 400,
         "unauthenticated claude request should fail, got {}",
         resp.status()
     );
+    Ok(())
 }
 
 #[tokio::test]
-async fn anthropic_proxy_chat_with_api_key() {
+async fn anthropic_proxy_chat_with_api_key() -> Result<(), reqwest::Error> {
     let url = test_url();
-    let c = client();
+    let c = client()?;
     require_daemon!(c, url);
 
-    let health: Value = c
-        .get(format!("{url}/health"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let health: Value = c.get(format!("{url}/health")).send().await?.json().await?;
     if health["anthropic_auth"] != "api_key" {
         eprintln!("SKIP: no API key configured");
-        return;
+        return Ok(());
     }
 
     let resp = c
@@ -254,39 +232,32 @@ async fn anthropic_proxy_chat_with_api_key() {
             "max_tokens": 16,
         }))
         .send()
-        .await
-        .unwrap();
+        .await?;
 
     assert_eq!(
         resp.status(),
         200,
         "Anthropic proxy chat should succeed with API key"
     );
-    let body: Value = resp.json().await.unwrap();
+    let body: Value = resp.json().await?;
     assert_eq!(body["object"], "chat.completion");
     let content = body["choices"][0]["message"]["content"]
         .as_str()
         .unwrap_or("");
     assert!(!content.is_empty());
+    Ok(())
 }
 
 #[tokio::test]
-async fn anthropic_native_messages_endpoint() {
+async fn anthropic_native_messages_endpoint() -> Result<(), reqwest::Error> {
     let url = test_url();
-    let c = client();
+    let c = client()?;
     require_daemon!(c, url);
 
-    let health: Value = c
-        .get(format!("{url}/health"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let health: Value = c.get(format!("{url}/health")).send().await?.json().await?;
     if health["anthropic_auth"] != "api_key" {
         eprintln!("SKIP: no API key configured");
-        return;
+        return Ok(());
     }
 
     let resp = c
@@ -298,40 +269,33 @@ async fn anthropic_native_messages_endpoint() {
             "max_tokens": 16,
         }))
         .send()
-        .await
-        .unwrap();
+        .await?;
 
     assert_eq!(
         resp.status(),
         200,
         "/v1/messages native endpoint should work"
     );
-    let body: Value = resp.json().await.unwrap();
+    let body: Value = resp.json().await?;
     assert!(
         body.get("content").is_some() || body.get("choices").is_some(),
         "response should have content or choices"
     );
+    Ok(())
 }
 
 // ── OpenRouter proxy ──────────────────────────────────────────────────────────
 
 #[tokio::test]
-async fn openrouter_rejects_without_key() {
+async fn openrouter_rejects_without_key() -> Result<(), reqwest::Error> {
     let url = test_url();
-    let c = client();
+    let c = client()?;
     require_daemon!(c, url);
 
-    let health: Value = c
-        .get(format!("{url}/health"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let health: Value = c.get(format!("{url}/health")).send().await?.json().await?;
     if health["openrouter"].as_bool() == Some(true) {
         eprintln!("SKIP: OPENROUTER_API_KEY is configured");
-        return;
+        return Ok(());
     }
 
     // provider/model format routes to OpenRouter
@@ -343,22 +307,22 @@ async fn openrouter_rejects_without_key() {
             "max_tokens": 8,
         }))
         .send()
-        .await
-        .unwrap();
+        .await?;
 
     assert_eq!(
         resp.status(),
         401,
         "OpenRouter request without key should return 401"
     );
+    Ok(())
 }
 
 // ── Routing ───────────────────────────────────────────────────────────────────
 
 #[tokio::test]
-async fn unknown_model_routes_to_default() {
+async fn unknown_model_routes_to_default() -> Result<(), reqwest::Error> {
     let url = test_url();
-    let c = client();
+    let c = client()?;
     require_daemon!(c, url);
 
     let resp = c
@@ -369,20 +333,20 @@ async fn unknown_model_routes_to_default() {
             "max_tokens": 8,
         }))
         .send()
-        .await
-        .unwrap();
+        .await?;
 
     assert_ne!(
         resp.status().as_u16(),
         500,
         "unknown model must not cause a 500"
     );
+    Ok(())
 }
 
 #[tokio::test]
-async fn bad_request_returns_400() {
+async fn bad_request_returns_400() -> Result<(), reqwest::Error> {
     let url = test_url();
-    let c = client();
+    let c = client()?;
     require_daemon!(c, url);
 
     let resp = c
@@ -390,8 +354,8 @@ async fn bad_request_returns_400() {
         .header("content-type", "application/json")
         .body(r#"{"not_valid": true}"#)
         .send()
-        .await
-        .unwrap();
+        .await?;
 
     assert_eq!(resp.status(), 400, "malformed request should return 400");
+    Ok(())
 }

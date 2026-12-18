@@ -241,23 +241,9 @@ mod tests {
     use super::*;
     use crate::db::AgentDb;
 
-    fn test_db() -> AgentDb {
-        let db = sled::Config::new()
-            .temporary(true)
-            .open()
-            .expect("open temp db");
-        AgentDb {
-            todos: db.open_tree("todos").expect("todos tree"),
-            todos_by_source: db.open_tree("todos_by_source").expect("by_source tree"),
-            notifications: db.open_tree("notifications").expect("notifications tree"),
-            gmail_cursor: db.open_tree("gmail_cursor").expect("gmail_cursor tree"),
-            sessions: db.open_tree("sessions").expect("sessions tree"),
-        }
-    }
-
     #[tokio::test]
-    async fn overdue_open_returns_past_due_todos() {
-        let store = TodoStore(test_db());
+    async fn overdue_open_returns_past_due_todos() -> anyhow::Result<()> {
+        let store = TodoStore(AgentDb::temporary()?);
         let past = Utc::now() - chrono::Duration::seconds(3600);
         store
             .insert(
@@ -267,16 +253,16 @@ mod tests {
                 None,
                 None,
             )
-            .await
-            .expect("insert");
-        let overdue = store.overdue_open(0).await.expect("overdue_open");
+            .await?;
+        let overdue = store.overdue_open(0).await?;
         assert_eq!(overdue.len(), 1);
         assert_eq!(overdue[0].title, "overdue task");
+        Ok(())
     }
 
     #[tokio::test]
-    async fn find_by_source_dedup() {
-        let store = TodoStore(test_db());
+    async fn find_by_source_dedup() -> anyhow::Result<()> {
+        let store = TodoStore(AgentDb::temporary()?);
         store
             .insert(
                 "gmail task".into(),
@@ -285,9 +271,8 @@ mod tests {
                 Some("msg123".into()),
                 None,
             )
-            .await
-            .expect("first insert");
-        let found = store.find_by_source("gmail", "msg123").await.expect("find");
+            .await?;
+        let found = store.find_by_source("gmail", "msg123").await?;
         assert!(found.is_some());
         // Second insert with same source_id should fail
         let dup = store
@@ -300,30 +285,27 @@ mod tests {
             )
             .await;
         assert!(dup.is_err());
+        Ok(())
     }
 
     #[tokio::test]
-    async fn list_search_filter() {
-        let store = TodoStore(test_db());
+    async fn list_search_filter() -> anyhow::Result<()> {
+        let store = TodoStore(AgentDb::temporary()?);
         store
             .insert("buy milk".into(), None, TodoSource::Manual, None, None)
-            .await
-            .expect("insert");
+            .await?;
         store
             .insert("fix bike".into(), None, TodoSource::Manual, None, None)
-            .await
-            .expect("insert");
-        let results = store
-            .list(false, Some("milk".into()), 100)
-            .await
-            .expect("list");
+            .await?;
+        let results = store.list(false, Some("milk".into()), 100).await?;
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].title, "buy milk");
+        Ok(())
     }
 
     #[tokio::test]
-    async fn atomic_transaction_prevents_duplicate() {
-        let store = TodoStore(test_db());
+    async fn atomic_transaction_prevents_duplicate() -> anyhow::Result<()> {
+        let store = TodoStore(AgentDb::temporary()?);
         store
             .insert(
                 "email task".into(),
@@ -332,8 +314,7 @@ mod tests {
                 Some("abc".into()),
                 None,
             )
-            .await
-            .expect("first insert ok");
+            .await?;
         let second = store
             .insert(
                 "email task again".into(),
@@ -344,5 +325,6 @@ mod tests {
             )
             .await;
         assert!(second.is_err(), "second insert should fail as duplicate");
+        Ok(())
     }
 }

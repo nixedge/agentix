@@ -70,20 +70,6 @@ mod tests {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    fn test_db() -> AgentDb {
-        let db = sled::Config::new()
-            .temporary(true)
-            .open()
-            .expect("open temp db");
-        AgentDb {
-            todos: db.open_tree("todos").expect("todos"),
-            todos_by_source: db.open_tree("todos_by_source").expect("by_source"),
-            notifications: db.open_tree("notifications").expect("notifications"),
-            gmail_cursor: db.open_tree("gmail_cursor").expect("gmail_cursor"),
-            sessions: db.open_tree("sessions").expect("sessions"),
-        }
-    }
-
     fn message_list_response(ids: &[&str]) -> serde_json::Value {
         let msgs: Vec<serde_json::Value> = ids
             .iter()
@@ -111,7 +97,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn duplicate_message_creates_only_one_todo() {
+    async fn duplicate_message_creates_only_one_todo() -> anyhow::Result<()> {
         let server = MockServer::start().await;
 
         // Both scans return the same message ID
@@ -141,22 +127,18 @@ mod tests {
             .await;
 
         let gmail = Arc::new(GmailClient::new_for_test(server.uri(), "fake_token".into()));
-        let db = test_db();
+        let db = AgentDb::temporary()?;
         let todo_store = TodoStore(db.clone());
         let notif_store = NotificationStore(db.clone());
         let cursor_store = GmailCursorStore(db.clone());
 
         // First scan — should create the todo
-        scan_once(&gmail, &todo_store, &notif_store, &cursor_store)
-            .await
-            .expect("first scan");
+        scan_once(&gmail, &todo_store, &notif_store, &cursor_store).await?;
 
         // Second scan — same message ID, should NOT create a duplicate
-        scan_once(&gmail, &todo_store, &notif_store, &cursor_store)
-            .await
-            .expect("second scan");
+        scan_once(&gmail, &todo_store, &notif_store, &cursor_store).await?;
 
-        let todos = todo_store.list(false, None, 100).await.expect("list todos");
+        let todos = todo_store.list(false, None, 100).await?;
 
         assert_eq!(
             todos.len(),
@@ -165,5 +147,6 @@ mod tests {
             todos.len()
         );
         assert!(todos[0].title.contains("package arrives"));
+        Ok(())
     }
 }

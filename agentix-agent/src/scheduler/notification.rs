@@ -78,20 +78,6 @@ mod tests {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    fn test_db() -> AgentDb {
-        let db = sled::Config::new()
-            .temporary(true)
-            .open()
-            .expect("open temp db");
-        AgentDb {
-            todos: db.open_tree("todos").expect("todos"),
-            todos_by_source: db.open_tree("todos_by_source").expect("by_source"),
-            notifications: db.open_tree("notifications").expect("notifications"),
-            gmail_cursor: db.open_tree("gmail_cursor").expect("gmail_cursor"),
-            sessions: db.open_tree("sessions").expect("sessions"),
-        }
-    }
-
     fn test_config() -> SchedulerConfig {
         SchedulerConfig {
             notification_interval_secs: 300,
@@ -102,7 +88,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_one_ntfy_post_for_two_overdue_one_already_sent() {
+    async fn only_one_ntfy_post_for_two_overdue_one_already_sent() -> anyhow::Result<()> {
         let server = MockServer::start().await;
 
         Mock::given(method("POST"))
@@ -112,7 +98,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let db = test_db();
+        let db = AgentDb::temporary()?;
         let todo_store = TodoStore(db.clone());
         let notif_store = NotificationStore(db.clone());
         let ntfy = NtfyClient::new(server.uri(), "test-topic".into());
@@ -129,8 +115,7 @@ mod tests {
                 None,
                 None,
             )
-            .await
-            .expect("insert todo1");
+            .await?;
         todo_store
             .insert(
                 "overdue task 2".into(),
@@ -139,8 +124,7 @@ mod tests {
                 None,
                 None,
             )
-            .await
-            .expect("insert todo2");
+            .await?;
 
         // Mark todo1 as already sent
         notif_store
@@ -150,17 +134,14 @@ mod tests {
                 "Overdue: overdue task 1".into(),
                 "test body".into(),
             )
-            .await
-            .expect("record_attempt");
+            .await?;
         notif_store
             .mark_sent(&NotificationKind::TodoOverdue, &todo1.id.to_string())
-            .await
-            .expect("mark_sent");
+            .await?;
 
-        check_overdue_todos(&todo_store, &notif_store, &ntfy, &cfg)
-            .await
-            .expect("check_overdue_todos");
+        check_overdue_todos(&todo_store, &notif_store, &ntfy, &cfg).await?;
 
         // wiremock verifies .expect(1) on drop
+        Ok(())
     }
 }

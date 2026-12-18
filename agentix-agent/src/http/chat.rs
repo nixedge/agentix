@@ -174,20 +174,6 @@ mod tests {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    fn test_db() -> AgentDb {
-        let db = sled::Config::new()
-            .temporary(true)
-            .open()
-            .expect("open temp db");
-        AgentDb {
-            todos: db.open_tree("todos").expect("todos"),
-            todos_by_source: db.open_tree("todos_by_source").expect("by_source"),
-            notifications: db.open_tree("notifications").expect("notifications"),
-            gmail_cursor: db.open_tree("gmail_cursor").expect("gmail_cursor"),
-            sessions: db.open_tree("sessions").expect("sessions"),
-        }
-    }
-
     fn gateway_reply(content: &str) -> serde_json::Value {
         serde_json::json!({
             "choices": [{
@@ -200,19 +186,22 @@ mod tests {
         })
     }
 
-    fn test_prometheus() -> metrics_exporter_prometheus::PrometheusHandle {
+    fn test_prometheus() -> anyhow::Result<metrics_exporter_prometheus::PrometheusHandle> {
         use std::sync::OnceLock;
-        static HANDLE: OnceLock<metrics_exporter_prometheus::PrometheusHandle> = OnceLock::new();
+        static HANDLE: OnceLock<Result<metrics_exporter_prometheus::PrometheusHandle, String>> =
+            OnceLock::new();
         HANDLE
             .get_or_init(|| {
                 metrics_exporter_prometheus::PrometheusBuilder::new()
                     .install_recorder()
-                    .expect("install test prometheus recorder")
+                    .map_err(|error| error.to_string())
             })
-            .clone()
+            .as_ref()
+            .cloned()
+            .map_err(|message| anyhow::anyhow!("{message}"))
     }
 
-    async fn make_state(gateway_url: &str) -> Arc<AppState> {
+    async fn make_state(gateway_url: &str) -> anyhow::Result<Arc<AppState>> {
         let config = AgentConfig {
             gateway_url: gateway_url.to_owned(),
             local_model: "test-model".to_owned(),
@@ -232,18 +221,18 @@ mod tests {
                 overdue_grace_secs: 0,
             },
         };
-        Arc::new(AppState {
-            db: test_db(),
+        Ok(Arc::new(AppState {
+            db: AgentDb::temporary()?,
             config,
             ntfy: NtfyClient::new("http://localhost".into(), "test".into()),
             google_auth: None,
-            prometheus_handle: test_prometheus(),
+            prometheus_handle: test_prometheus()?,
             http: reqwest::Client::new(),
-        })
+        }))
     }
 
     #[tokio::test]
-    async fn post_chat_no_session_returns_reply_and_session_id() {
+    async fn post_chat_no_session_returns_reply_and_session_id() -> anyhow::Result<()> {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/v1/chat/completions"))
@@ -251,35 +240,30 @@ mod tests {
             .mount(&server)
             .await;
 
-        let state = make_state(&server.uri()).await;
+        let state = make_state(&server.uri()).await?;
         let app = crate::http::router(state);
 
         let req = Request::builder()
             .method("POST")
             .uri("/chat")
             .header("content-type", "application/json")
-            .body(Body::from(r#"{"message":"hi"}"#))
-            .expect("build request");
+            .body(Body::from(r#"{"message":"hi"}"#))?;
 
-        let resp = app.oneshot(req).await.expect("oneshot");
+        let resp = app.oneshot(req).await?;
         assert_eq!(resp.status(), StatusCode::OK);
 
-        let body = resp
-            .into_body()
-            .collect()
-            .await
-            .expect("collect")
-            .to_bytes();
-        let json: serde_json::Value = serde_json::from_slice(&body).expect("parse response body");
+        let body = resp.into_body().collect().await?.to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body)?;
         assert_eq!(json["reply"].as_str(), Some("Hello there!"));
         assert!(
             json["session_id"].as_str().is_some(),
             "session_id must be present"
         );
+        Ok(())
     }
 
     #[tokio::test]
-    async fn second_chat_with_session_sends_prior_context() {
+    async fn second_chat_with_session_sends_prior_context() -> anyhow::Result<()> {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/v1/chat/completions"))
@@ -287,7 +271,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let state = make_state(&server.uri()).await;
+        let state = make_state(&server.uri()).await?;
         let app = crate::http::router(Arc::clone(&state));
 
         // First request — no session
@@ -295,17 +279,14 @@ mod tests {
             .method("POST")
             .uri("/chat")
             .header("content-type", "application/json")
-            .body(Body::from(r#"{"message":"first message"}"#))
-            .expect("build request");
-        let resp1 = app.oneshot(req1).await.expect("oneshot");
-        let body1 = resp1
-            .into_body()
-            .collect()
-            .await
-            .expect("collect")
-            .to_bytes();
-        let json1: serde_json::Value = serde_json::from_slice(&body1).expect("parse");
-        let session_id = json1["session_id"].as_str().expect("session_id").to_owned();
+            .body(Body::from(r#"{"message":"first message"}"#))?;
+        let resp1 = app.oneshot(req1).await?;
+        let body1 = resp1.into_body().collect().await?.to_bytes();
+        let json1: serde_json::Value = serde_json::from_slice(&body1)?;
+        let session_id = json1["session_id"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("missing session_id"))?
+            .to_owned();
 
         // Second request — same session
         let app2 = crate::http::router(Arc::clone(&state));
@@ -314,23 +295,20 @@ mod tests {
             .uri("/chat")
             .header("content-type", "application/json")
             .header("x-session-id", &session_id)
-            .body(Body::from(r#"{"message":"second message"}"#))
-            .expect("build request");
-        let resp2 = app2.oneshot(req2).await.expect("oneshot");
+            .body(Body::from(r#"{"message":"second message"}"#))?;
+        let resp2 = app2.oneshot(req2).await?;
         assert_eq!(resp2.status(), StatusCode::OK);
 
         // Verify the session messages were saved after first request and loaded in second
         let session_store = state.session_store();
-        let session_uuid = uuid::Uuid::parse_str(&session_id).expect("parse uuid");
-        let messages = session_store
-            .load(session_uuid)
-            .await
-            .expect("load session");
+        let session_uuid = uuid::Uuid::parse_str(&session_id)?;
+        let messages = session_store.load(session_uuid).await?;
         // After two requests: user1, assistant1, user2, assistant2 = 4 messages
         assert!(
             messages.len() >= 2,
             "expected at least 2 messages in session, got {}",
             messages.len()
         );
+        Ok(())
     }
 }
