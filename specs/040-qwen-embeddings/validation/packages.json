@@ -1,0 +1,9 @@
+{
+  "agentix-daemon": "/nix/store/h3yapnka9qckc5hl0vgsyw310cij8gs5-agentix-daemon",
+  "agentix-indexer": "/nix/store/fi6wl5f5h2bq946mv3glm9xa7ckxn3xw-agentix-indexer-0.1.0",
+  "agentix-mcp-server": "/nix/store/480pkpgfv7glbff8hibbrgpf8pa5s9hc-agentix-mcp-server-0.1.0",
+  "agentix-qwen": "/nix/store/4h3ym9yqjyxfnfzd9nkfbkrb368a4a59-agentix-qwen-0.1.0",
+  "agentix-qwen-worker": "/nix/store/70r8l7ai9vsacsl3kbw62dzc6k3nv3yb-agentix-qwen-worker",
+  "agentix-store-server": "/nix/store/1lsi3dvfk9abby9f3mc5n7mdsdh2gw78-agentix-store-server-0.1.0",
+  "agentix-gpu-coordinator": "/nix/store/6bwf7zx5xqacl2w798ansbf5vdzzbn34-agentix-gpu-0.1.0"
+}

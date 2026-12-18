@@ -1,0 +1,29 @@
+{
+  "failure_reason": "embedding role failed; inspect worker logs",
+  "profiles": [
+    {
+      "limits": null,
+      "profile": {
+        "checkpoint_revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
+        "dimensions": 1024,
+        "max_input_tokens": 8192,
+        "model_id": "Qwen/Qwen3-Embedding-0.6B",
+        "model_sha256": "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439",
+        "normalization": "prefix_then_l2_float32_v1",
+        "overflow": "reject",
+        "pooling": "last_non_padding_after_final_rmsnorm",
+        "preparation_version": "qwen3_raw_tokenizer_v1",
+        "query_instruction": "Given a code search query, retrieve relevant code snippets and documentation that answer the query.",
+        "tokenizer_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "version": 1
+      },
+      "profile_id": "sha256:8667d2640844f743eaeb7d64df93a56abf0d6d0b7dbb6d76ad19269110047456"
+    }
+  ],
+  "state": "failed",
+  "version": 1,
+  "chat_http": 200,
+  "embedding_http": 503,
+  "embedding_error_code": "model_not_ready",
+  "scope": "separate CPU fixture chat worker; deliberate tokenizer checksum mismatch"
+}

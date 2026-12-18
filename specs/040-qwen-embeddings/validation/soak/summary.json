@@ -1,0 +1,42 @@
+{
+  "baseline": [
+    {
+      "fds": 45,
+      "pid": 46309,
+      "rss_kib": 1215768
+    },
+    {
+      "fds": 12,
+      "pid": 46363,
+      "rss_kib": 13528
+    },
+    {
+      "fds": 5,
+      "pid": 45743,
+      "rss_kib": 2548
+    }
+  ],
+  "busy": 3,
+  "final": [
+    {
+      "fds": 45,
+      "pid": 46309,
+      "rss_kib": 260240
+    },
+    {
+      "fds": 12,
+      "pid": 46363,
+      "rss_kib": 8856
+    },
+    {
+      "fds": 5,
+      "pid": 45743,
+      "rss_kib": 2300
+    }
+  ],
+  "profile_id": "sha256:a45c4a4bcf1f0fbe5ad74dc2f52b94690bec88babdc96f385789cabe528cf740",
+  "query_p95_seconds": 0.058749541,
+  "rounds": 28341,
+  "scope": "local gateway + real CUDA embedding worker; chat model selected by the test deployment; inspect launch manifest",
+  "seconds": 7202.205355973
+}

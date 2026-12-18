@@ -2,7 +2,7 @@
 
 **Feature Branch**: `040-qwen-embeddings`
 **Created**: 2026-12-18
-**Status**: Implementing — local acceptance in progress; production unchanged
+**Status**: Implemented — local embedding checks pass; real-chat and retirement acceptance gates remain open; production unchanged
 **Input**: Serve Qwen3 embeddings through the existing Qwen service; retire the llama service if correctness, retrieval quality, and operational checks pass.
 
 ## User Scenarios & Testing

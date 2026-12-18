@@ -1,6 +1,6 @@
 # Local Validation Evidence
 
-Validation started 2026-12-18 on master base `096a75f`, feature `040-qwen-embeddings`. This report is in progress. No production service or index has been changed.
+Validation performed 2026-12-18 on master base `096a75f`, feature `040-qwen-embeddings`. Implementation is committed as `ab2ebce`; approved workspace-test cleanup is `b9ee92f`. Completed local checks and outstanding acceptance gates are distinguished below. No production service or index has been changed.
 
 ## Hardware and artifacts
 
@@ -29,7 +29,7 @@ The synthetic dense Q8 fixture exercises learned nonuniform final RMSNorm weight
 - Eight indexer ingestion regressions pass locally and remotely. Their document counter now excludes the explicit nonempty legacy readiness probe, preserving the unchanged-file assertions.
 - Final `nix develop .#workspace-tests --command cargo test --workspace` passes: 398 passing tests and 14 explicitly ignored across 81 suite results, including doc tests. Live-service tests retain their existing skip behavior; this does not claim a production endpoint inventory.
 - Final `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` pass in that shell. Nix formatting also passes. User-approved test cleanup replaces existing panic-based setup in TTS, daemon, voice and agent tests; six duplicate temporary database constructors now share a `#[cfg(test)]` helper. ffmpeg is available in the development/test shells for the recording regressions.
-- Nix builds pass: agentix-qwen-worker, agentix-qwen, agentix-daemon, pinned model/profile/fixture, and checks.x86_64-linux.qwen-embedding-config. Final source changes will be rechecked before completion.
+- Final Nix builds pass: agentix-qwen-worker, agentix-qwen (including fixture tests), agentix-gpu-coordinator (including tests), agentix-daemon, agentix-indexer, agentix-mcp-server, agentix-store-server and checks.x86_64-linux.qwen-embedding-config. `packages.json` records the final output paths. The pinned model/profile/fixture builds also pass. No remote CI workflow is defined in this checkout.
 
 ## Actual ingestion and search
 
@@ -41,19 +41,41 @@ This is a functional smoke test, not a retrieval benchmark. All-six-collection m
 
 During the sustained workload, a separate 20-request bulk burst admitted eight requests and rejected twelve with `503 embedding_busy` and `Retry-After: 1` (`overload.json`). Every admitted request completed and the ordinary query/document workload continued.
 
+A separate CPU fixture worker was launched with a deliberate embedding-tokenizer checksum mismatch. Its embedding role reported `failed`, embedding requests returned `503 model_not_ready`, and chat still returned 200 (`startup-failure.json`). The failure log identified the checksum mismatch; no embedding GPU allocation was attempted.
+
 ## Sustained local workload
 
 The local gateway is bound to 127.0.0.1:18440 with llama disabled. The worker uses the real CUDA Qwen3 embedding model and a synthetic CUDA chat fixture, both admitted through the real GPU coordinator. The two-hour workload uses both embedding adapters, concurrent query/document requests, explicit profile failures, cancellation, and streaming chat disconnects. It records worker/gateway/coordinator descriptor counts and host RSS in `soak/resources.jsonl`; the NVIDIA process-memory monitor records `soak/gpu-memory.csv`. Raw live logs are intentionally untracked.
 
+The run began before final store/client hardening and gateway malformed-JSON error formatting; its embedding inference and scheduler are unchanged. Those later storage/client paths were checked separately by workspace tests and the actual ingestion/MCP smoke above. `soak/runtime-binaries.sha256` records the live executable identities before shutdown.
+
+At approximately 100 minutes, the eight original numerical cases were submitted through the live HTTP gateway. All profile IDs and prepared token counts matched; every returned float matched the original CUDA output exactly (maximum absolute difference zero, cosine 1). `soak/live-parity.jsonl` records this cross-request-state check after sustained load. The independent llama.cpp comparison remains the separate numerical correctness gate above.
+
 This workload is **not** the production chat model's latency benchmark. The GPU plan in soak/gpu-plans.json is a conservative local test plan with zero resident credit; it is not a calibrated production recommendation. NVIDIA CSV timestamps use the host tool's local clock (UTC−05); resource JSONL times are elapsed seconds. GPU memory sampling began after the initial warmup.
 
-The soak is still running; no sustained-load pass is claimed yet.
+The soak **passed** after 7202 seconds and 28,341 rounds. Query p95 was 0.05875 seconds on this local workload. Three runner requests received the expected busy response during the separate overload burst. Initial and drained descriptor counts were identical: worker 45, gateway 12, coordinator 5 (`soak/summary.json`). NVIDIA worker allocation remained 1842 MiB in the sampled sustained workload. Host RSS declined under compiler/cache pressure; this is not a claimed memory-efficiency improvement.
+
+After the run, readiness was still `ready` with all nine request slots available (`drained-profile.json`). Graceful worker shutdown released both role reservations to zero (`metrics-released.prom`), and NVIDIA no longer listed that worker (`gpu-released.csv`). The test gateway, coordinator and memory monitor were stopped as well. Only explicitly launched local test processes were stopped.
+
+## Cached real-chat coexistence check
+
+The Nix-built worker and coordinator were also launched with the existing two-shard 83.6-GB IQ3S chat model, 128 chat context, 64-token chat prefill, a 512-MiB expert ceiling, and the actual Qwen embedding model. Chat shard hashes were verified before loading. Both model roles became ready and the first chat inference generated one token.
+
+The first attempt was stopped at its configured 65°C guard after 82 seconds, with 27,230,576 KiB host memory available. This is a thermal-limit stop, not a successful full coexistence check. The concurrent and after-embedding chat steps remain unverified in that attempt. `real-chat/attempt-65c/` preserves the cutoff and resource evidence. Cleanup stopped its own worker/coordinator, and NVIDIA showed no remaining compute process. Any retry must record its thermal bound separately; the 120-second and 8-GiB limits remain unchanged.
 
 ## Gates still requiring evidence
 
-- Complete affected Nix builds and final review.
-- Completion and review of the two-hour resource soak, including drained queues and shutdown lease release.
+- Completion of the bounded cached real-chat coexistence test after its thermal-limit stop.
 - A valid frozen legacy retrieval baseline and at least 50 representative held-out judged queries, including actual GitHub content. The numerical cases are not that dataset.
 - Production-model mixed-load measurements on the target RTX 3090 and an actual deployed client inventory, especially Responses/grammar and Ollama management usage.
 
 Keep llama available and preserve the legacy index until every retirement gate has evidence. Do not relabel existing vectors or enable retirement merely because the local API tests pass.
+
+| Criterion | Evidence and remaining scope |
+|---|---|
+| SC-001 numerical correctness | Pass locally: fixture CPU/CUDA checks, eight independent Q8 reference comparisons, exact live-worker repeat after sustained load. |
+| SC-002 retrieval non-regression | Unmeasured: a frozen representative 50-query judged set and working legacy baseline are unavailable. |
+| SC-003 target mixed-load performance | Open: requires the actual chat model and fixed workload on the RTX 3090. Local fixture-chat latency cannot satisfy this gate. |
+| SC-004 sustained resources | Pass for the local real-embedding/synthetic-chat workload: two hours, stable descriptors/GPU memory, exact post-load vectors, drained slots and released leases. |
+| SC-005 migration and rollback | Local/remote contracts cover all six collections and legacy isolation; actual Qwen code/docs ingestion and MCP pass. Actual GitHub corpus migration and coordinated deployment cutover remain open. |
+| SC-006 deployed endpoint compatibility | Llama-absent routing/discovery and explicit errors pass locally. Actual deployed client inventory, including Responses/grammar, remains open. |
