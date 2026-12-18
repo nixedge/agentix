@@ -58,6 +58,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -190,6 +191,7 @@ dependencies = [
 name = "agentix-indexer"
 version = "0.1.0"
 dependencies = [
+ "agentix-api",
  "agentix-store",
  "anyhow",
  "axum",
@@ -319,11 +321,13 @@ dependencies = [
 name = "agentix-qwen"
 version = "0.1.0"
 dependencies = [
+ "agentix-api",
  "agentix-gpu",
  "anyhow",
  "minijinja",
  "rusting_strata",
  "serde_json",
+ "sha2 0.10.9",
  "tokenizers 0.22.2",
 ]
 
@@ -357,6 +361,7 @@ dependencies = [
 name = "agentix-search"
 version = "0.1.0"
 dependencies = [
+ "agentix-api",
  "agentix-store",
  "anyhow",
  "fastembed",
@@ -371,6 +376,7 @@ dependencies = [
 name = "agentix-store"
 version = "0.1.0"
 dependencies = [
+ "agentix-api",
  "anyhow",
  "arrow-array",
  "arrow-json",

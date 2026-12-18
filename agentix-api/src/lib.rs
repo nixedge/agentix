@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+pub mod embeddings;
+
 // ── response_format types ─────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -8,6 +8,9 @@ pub struct Config {
     pub llama_socket: PathBuf,
     pub qwen_socket: PathBuf,
     pub qwen_model: String,
+    pub qwen_embedding_model: Option<String>,
+    pub llama_enabled: bool,
+    pub llama_models: Vec<String>,
     pub whisper_socket: PathBuf,
     pub piper_bin: PathBuf,
     pub piper_voices_dir: PathBuf,
@@ -39,6 +42,19 @@ impl Config {
                 .unwrap_or_else(|_| PathBuf::from("/run/agentix/qwen.sock")),
             qwen_model: std::env::var("AGENTIX_QWEN_MODEL")
                 .unwrap_or_else(|_| "qwen3.8-flash-next".into()),
+            qwen_embedding_model: std::env::var("AGENTIX_QWEN_EMBED_MODEL")
+                .ok()
+                .filter(|s| !s.is_empty()),
+            llama_enabled: !matches!(
+                std::env::var("AGENTIX_LLAMA_ENABLE").as_deref(),
+                Ok("false" | "0")
+            ),
+            llama_models: std::env::var("AGENTIX_LLAMA_MODELS")
+                .unwrap_or_else(|_| "hf.co/jinaai/jina-code-embeddings-1.5b-GGUF:Q8_0".into())
+                .split(',')
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect(),
             whisper_socket: std::env::var("AGENTIX_WHISPER_SOCKET")
                 .map(PathBuf::from)
                 .unwrap_or_else(|_| PathBuf::from("/run/agentix/whisper.sock")),

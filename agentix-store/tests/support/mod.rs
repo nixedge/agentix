@@ -89,7 +89,11 @@ fn respond(stream: &mut TcpStream, count: &AtomicUsize) -> Result<()> {
     count.fetch_add(
         inputs
             .iter()
-            .filter(|s| s.as_str().is_some_and(|s| !s.is_empty()))
+            // Count indexed documents, excluding the explicit readiness probe.
+            .filter(|s| {
+                s.as_str()
+                    .is_some_and(|s| !s.is_empty() && s != "embedding readiness probe")
+            })
             .count(),
         Ordering::Relaxed,
     );

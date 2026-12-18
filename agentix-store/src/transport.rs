@@ -13,12 +13,16 @@ pub struct Info {
     pub schema: String,
     pub model: String,
     pub dimensions: usize,
+    #[serde(default)]
+    pub embedding_profile: Option<agentix_api::embeddings::EmbeddingProfile>,
 }
 #[derive(Serialize, Deserialize)]
 pub struct Request {
     pub protocol: u32,
     pub model: String,
     pub dimensions: usize,
+    #[serde(default)]
+    pub profile_id: Option<String>,
     pub operation: Operation,
 }
 #[derive(Serialize, Deserialize)]
@@ -140,6 +144,7 @@ pub(crate) struct Remote {
     token: Option<String>,
     model: String,
     dimensions: usize,
+    profile_id: Option<String>,
 }
 impl Remote {
     pub async fn connect(
@@ -147,6 +152,7 @@ impl Remote {
         token: Option<String>,
         model: &str,
         dimensions: usize,
+        profile: Option<&agentix_api::embeddings::EmbeddingProfile>,
     ) -> Result<Self> {
         let parsed = reqwest::Url::parse(url).context("invalid AGENTIX_STORE_URL")?;
         ensure!(
@@ -168,6 +174,7 @@ impl Remote {
             token,
             model: model.into(),
             dimensions,
+            profile_id: profile.map(|p| p.id()),
         };
         let response = remote
             .authorize(remote.http.get(format!("{}/v1/info", remote.url)))
@@ -182,6 +189,10 @@ impl Remote {
         ensure!(
             info.model == model && info.dimensions == dimensions,
             "storage embedding model/dimensions mismatch"
+        );
+        ensure!(
+            info.embedding_profile.as_ref() == profile,
+            "storage embedding profile mismatch"
         );
         Ok(remote)
     }
@@ -212,6 +223,7 @@ impl Remote {
             protocol: PROTOCOL,
             model: self.model.clone(),
             dimensions: self.dimensions,
+            profile_id: self.profile_id.clone(),
             operation,
         };
         let response = self

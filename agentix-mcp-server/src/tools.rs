@@ -344,7 +344,7 @@ impl CodeSearchServer {
             repo_path,
         } = params;
 
-        let query_vec = match embed::embed(&query).await {
+        let query_vec = match embed::embed_for_store(&self.pool, &query).await {
             Ok(v) => v,
             Err(e) => {
                 return Ok(CallToolResult::success(vec![Content::text(format!(
@@ -467,7 +467,7 @@ impl CodeSearchServer {
             doc_kind,
         } = params;
 
-        let query_vec = match embed::embed(&query).await {
+        let query_vec = match embed::embed_for_store(&self.pool, &query).await {
             Ok(v) => v,
             Err(e) => {
                 return Ok(CallToolResult::success(vec![Content::text(format!(
@@ -517,7 +517,7 @@ impl CodeSearchServer {
             state,
         } = params;
 
-        let query_vec = match embed::embed(&query).await {
+        let query_vec = match embed::embed_for_store(&self.pool, &query).await {
             Ok(v) => v,
             Err(e) => {
                 return Ok(CallToolResult::success(vec![Content::text(format!(

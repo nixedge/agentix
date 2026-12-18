@@ -8,6 +8,7 @@ license = "Apache-2.0"
 workspace = true
 
 [dependencies]
+agentix-api = { path = "../agentix-api" }
 anyhow = "1"
 arrow-array = "58"
 arrow-schema = "58"
@@ -20,7 +21,7 @@ serde_json = "1"
 chrono = "0.4"
 axum = { version = "0.8", features = ["json"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-tokio = { version = "1", features = ["sync", "net", "macros", "rt-multi-thread", "signal", "time"] }
+tokio = { version = "1", features = ["fs", "sync", "net", "macros", "rt-multi-thread", "signal", "time"] }
 
 [dev-dependencies]
 tempfile = "3"

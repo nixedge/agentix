@@ -687,6 +687,67 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn chat_and_dense_embedding_roles_in_one_process_reconcile_independently() -> Result<()> {
+        let (_, probe, chat, mut embedding) = setup()?;
+        embedding.role = "qwen-embedding".into();
+        let make_broker = || {
+            Broker::new(
+                probe.clone(),
+                vec!["qwen".into(), "qwen-embedding".into()],
+                5,
+                Duration::from_secs(30),
+            )
+        };
+        let broker = make_broker()?;
+        for owner in [&chat, &embedding] {
+            broker
+                .handle(Request::Sync {
+                    owner: owner.clone(),
+                    allocations: vec![],
+                })
+                .check()?;
+        }
+        reserve(&broker, &chat, "chat-weights", 50).check()?;
+        reserve(&broker, &embedding, "dense-weights-and-state", 30).check()?;
+        assert!(!reserve(&broker, &embedding, "over-budget", 16).ok);
+        let chat_allocation = broker.lock().held["chat-weights"].allocation.clone();
+        let embedding_allocation = broker.lock().held["dense-weights-and-state"]
+            .allocation
+            .clone();
+        assert!(!embedding_allocation.cache);
+        let restarted = make_broker()?;
+        restarted
+            .handle(Request::Sync {
+                owner: chat.clone(),
+                allocations: vec![chat_allocation],
+            })
+            .check()?;
+        restarted
+            .handle(Request::Sync {
+                owner: embedding.clone(),
+                allocations: vec![embedding_allocation],
+            })
+            .check()?;
+        assert_eq!(restarted.lock().held.len(), 2);
+        assert!(
+            !restarted
+                .handle(Request::Release {
+                    owner: embedding.clone(),
+                    id: "chat-weights".into()
+                })
+                .ok
+        );
+        restarted
+            .handle(Request::Release {
+                owner: embedding,
+                id: "dense-weights-and-state".into(),
+            })
+            .check()?;
+        assert!(restarted.lock().held.contains_key("chat-weights"));
+        assert_eq!(restarted.lock().held.len(), 1);
+        Ok(())
+    }
+    #[test]
     fn failed_observation_and_impossible_peak_fail_closed() -> Result<()> {
         let (broker, probe, qwen, _) = setup()?;
         assert!(!reserve(&broker, &qwen, "too-big", 96).ok);

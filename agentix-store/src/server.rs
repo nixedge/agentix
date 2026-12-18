@@ -89,6 +89,7 @@ async fn info(State(state): State<ApiState>) -> Json<Info> {
         schema: crate::VERSION.into(),
         model: state.store.model.clone(),
         dimensions: state.store.dimensions,
+        embedding_profile: state.store.profile.clone(),
     })
 }
 async fn execute(
@@ -102,6 +103,7 @@ async fn execute(
     if request.protocol != PROTOCOL
         || request.model != state.store.model
         || request.dimensions != state.store.dimensions
+        || request.profile_id != state.store.profile.as_ref().map(|p| p.id())
     {
         return error(
             StatusCode::CONFLICT,

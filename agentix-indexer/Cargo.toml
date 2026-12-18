@@ -12,6 +12,7 @@ name = "ingest"
 path = "src/main.rs"
 
 [dependencies]
+agentix-api = { path = "../agentix-api" }
 agentix-store = { path = "../agentix-store" }
 tokio = { version = "1", features = ["full"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

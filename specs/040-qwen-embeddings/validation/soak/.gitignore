@@ -1,0 +1,4 @@
+# Live diagnostics stay local; archive completed resource evidence explicitly.
+*.log
+resources.jsonl
+gpu-memory.csv

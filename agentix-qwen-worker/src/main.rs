@@ -4,6 +4,7 @@ use agentix_qwen::{
     tokenizer::{GreedyStopReason, PreparedPrompt, PromptRequest, QwenTokenizer},
     Error as QwenError,
 };
+mod embeddings;
 mod gpu;
 mod tool_calls;
 
@@ -47,6 +48,7 @@ struct AppState {
     compute_mode: &'static str,
     cuda_device: Option<usize>,
     generation_slot: Arc<Semaphore>,
+    embeddings: embeddings::Role,
 }
 
 struct CancelOnDrop(Arc<AtomicBool>);
@@ -123,6 +125,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let model_name = env::var("AGENTIX_QWEN_MODEL").unwrap_or_else(|_| "qwen3.8-flash-next".into());
     let load_model_name = model_name.clone();
     let control_path = env_path("AGENTIX_QWEN_GPU_SOCKET", "/run/agentix/qwen-gpu.sock");
+    // Register both roles before admission, but load chat first. The coordinator
+    // waits until every configured worker role has reconciled its allocations.
+    let embedding_gpu = if embeddings::enabled() {
+        tokio::task::spawn_blocking(|| agentix_gpu::Client::from_env("qwen-embedding")).await??
+    } else {
+        None
+    };
     let (engine, tokenizer, managed) = tokio::task::spawn_blocking(move || -> Result<_, String> {
         let gpu_client = agentix_gpu::Client::from_env("qwen").map_err(|e| e.to_string())?;
         let mut options = Options {
@@ -178,6 +187,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         compute_mode,
         cuda_device: (compute_mode == "cuda").then_some(device),
         generation_slot: Arc::new(Semaphore::new(1)),
+        embeddings: embeddings::Role::start(embedding_gpu),
     };
 
     let socket = env_path("AGENTIX_QWEN_SOCKET", "/run/agentix/qwen.sock");
@@ -283,6 +293,15 @@ fn router(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/v1/models", get(models))
         .route("/v1/chat/completions", post(chat_completions))
+        .route(
+            "/v1/embeddings",
+            post(embeddings::openai).layer(axum::extract::DefaultBodyLimit::max(1 << 20)),
+        )
+        .route(
+            "/api/embed",
+            post(embeddings::ollama).layer(axum::extract::DefaultBodyLimit::max(1 << 20)),
+        )
+        .route("/v1/embedding-profiles", get(embeddings::profiles))
         .with_state(state)
 }
 
@@ -306,9 +325,14 @@ async fn health(State(state): State<AppState>) -> Response {
 }
 
 async fn models(State(state): State<AppState>) -> Json<Value> {
+    let mut data =
+        vec![json!({"id": state.model_name.as_ref(), "object": "model", "owned_by": "agentix"})];
+    if let Some(model) = state.embeddings.model().await {
+        data.push(model);
+    }
     Json(json!({
         "object": "list",
-        "data": [{"id": state.model_name.as_ref(), "object": "model", "owned_by": "agentix"}]
+        "data": data
     }))
 }
 
@@ -892,17 +916,26 @@ fn send_sse(
 }
 
 fn api_error(status: StatusCode, code: &str, message: &str) -> Response {
-    (
+    api_error_with_id(status, code, message, &uuid::Uuid::new_v4().to_string())
+}
+
+fn api_error_with_id(status: StatusCode, code: &str, message: &str, request_id: &str) -> Response {
+    let mut response = (
         status,
         Json(json!({
             "error": {
                 "message": message,
                 "type": code,
-                "code": code
+                "code": code,
+                "request_id": request_id
             }
         })),
     )
-        .into_response()
+        .into_response();
+    if let Ok(value) = request_id.parse() {
+        response.headers_mut().insert("x-request-id", value);
+    }
+    response
 }
 
 fn env_path(name: &str, default: &str) -> PathBuf {

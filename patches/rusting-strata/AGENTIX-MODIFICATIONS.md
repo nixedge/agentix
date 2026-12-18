@@ -16,3 +16,9 @@ Agentix's own admission and service integration are separate library code.
 This source copy is a Cargo path patch of the pinned dependency, included by
 the existing Nix isolated-workspace patch mechanism for reproducible builds.
 No edit of Cargo's shared Git cache is required or performed.
+
+Feature 040 adds dense Qwen3 CPU and GPU prefill operations returning the
+learned final RMSNorm hidden state without vocabulary projection. GPU prefill
+scratch subregions are aligned to float4 boundaries, including the dense FFN
+region after the otherwise-unused routing weight slot at small chunk sizes.
+The existing generative operations retain their output contracts.

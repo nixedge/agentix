@@ -117,6 +117,7 @@ async fn auth_protocol_payload_and_invalid_records_are_rejected_without_mutation
             protocol: PROTOCOL + 1,
             model: "fixture".into(),
             dimensions: 4,
+            profile_id: None,
             operation: Operation::Count {
                 name: "code_chunks".into(),
                 filter: "true".into(),

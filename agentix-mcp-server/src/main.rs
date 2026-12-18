@@ -92,7 +92,7 @@ async fn main() -> Result<()> {
             repo,
         }) => {
             let pool = agentix_store::Store::from_env().await?;
-            let query_vec = embed::embed(&query)
+            let query_vec = embed::embed_for_store(&pool, &query)
                 .await
                 .map_err(|e| anyhow::anyhow!("Embedding failed: {e:#}"))?;
             let rows = db::hybrid_search(

@@ -38,6 +38,7 @@ impl Default for Options {
 #[derive(Clone, Debug)]
 pub struct ModelInfo {
     pub architecture: String,
+    pub hidden_size: usize,
     pub vocabulary: usize,
     pub trained_context: usize,
     pub backend: String,
@@ -48,6 +49,7 @@ type Cancellation = Arc<dyn Fn() -> bool + Send + Sync>;
 enum Command {
     Reset,
     Prefill(Vec<u32>, Cancellation),
+    Embed(Vec<u32>, Cancellation),
     Step(u32),
 }
 enum Request {
@@ -127,6 +129,21 @@ impl Engine {
         options: Options,
         budget: Option<ManagedBudget>,
     ) -> Result<Self> {
+        Self::open_inner(path, options, budget, None)
+    }
+    pub fn open_with_lease(
+        path: PathBuf,
+        options: Options,
+        lease: Option<agentix_gpu::Lease>,
+    ) -> Result<Self> {
+        Self::open_inner(path, options, None, lease)
+    }
+    fn open_inner(
+        path: PathBuf,
+        options: Options,
+        budget: Option<ManagedBudget>,
+        dense_lease: Option<agentix_gpu::Lease>,
+    ) -> Result<Self> {
         if options.context == 0 || options.chunk == 0 {
             return Err(Error::Invalid("context and prefill chunk must be positive"));
         }
@@ -142,7 +159,14 @@ impl Engine {
             .name("rustingstrata".into())
             .spawn(move || {
                 let mut ready = Some(ready);
-                if let Err(error) = run(path, worker_options, receiver, &mut ready, budget) {
+                if let Err(error) = run(
+                    path,
+                    worker_options,
+                    receiver,
+                    &mut ready,
+                    budget,
+                    dense_lease,
+                ) {
                     if let Some(ready) = ready.take() {
                         let _ = ready.send(Err(Error::Backend(format!("{error:#}"))));
                     }
@@ -265,6 +289,18 @@ impl Session<'_> {
         self.position += tokens.len();
         Ok(logits)
     }
+    pub fn embed(&mut self, tokens: &[u32]) -> Result<Vec<f32>> {
+        self.admit(tokens)?;
+        if self.position != 0 {
+            return Err(Error::Invalid("embedding requires a fresh session"));
+        }
+        let hidden = self.call(Command::Embed(
+            tokens.to_vec(),
+            Arc::clone(&self.cancellation),
+        ))?;
+        self.position += tokens.len();
+        Ok(hidden)
+    }
     pub fn step(&mut self, token: u32) -> Result<Vec<f32>> {
         self.admit(&[token])?;
         let logits = self.call(Command::Step(token))?;
@@ -314,6 +350,7 @@ fn run(
     receiver: mpsc::Receiver<Request>,
     ready: &mut Option<mpsc::SyncSender<Result<ModelInfo>>>,
     budget: Option<ManagedBudget>,
+    dense_lease: Option<agentix_gpu::Lease>,
 ) -> anyhow::Result<()> {
     let gguf = Gguf::open(&path)?;
     let model = Model::load(&gguf)?;
@@ -362,8 +399,12 @@ fn run(
         budget.cache.activate_floor(budget.cache.bytes())?;
         budget.peak.activate_plan()?;
     }
+    if let Some(lease) = &dense_lease {
+        lease.activate_plan()?;
+    }
     let info = ModelInfo {
         architecture: model.cfg.arch.clone(),
+        hidden_size: model.cfg.n_embd,
         vocabulary: model.cfg.n_vocab,
         trained_context,
         backend: options.backend.clone(),
@@ -391,6 +432,11 @@ fn run(
             _ => continue,
         };
         let result = (|| -> anyhow::Result<Vec<f32>> {
+            let width = if matches!(&command, Command::Embed(..)) {
+                model.cfg.n_embd
+            } else {
+                model.cfg.n_vocab
+            };
             let logits = match command {
                 Command::Reset => {
                     if let Some(gpu) = gpu.as_mut() {
@@ -406,6 +452,29 @@ fn run(
                     } else {
                         model.step(&mut state, token)
                     }
+                }
+                Command::Embed(tokens, cancelled) => {
+                    anyhow::ensure!(
+                        model.cfg.arch == "qwen3" && !model.cfg.is_moe(),
+                        "embedding requires dense qwen3"
+                    );
+                    let mut hidden = Vec::new();
+                    for chunk in tokens.chunks(options.chunk) {
+                        drain_management(&receiver, &mut pending, gpu.as_mut(), budget.as_ref());
+                        anyhow::ensure!(!cancelled(), "embedding cancelled");
+                        if let Some(gpu) = gpu.as_mut() {
+                            hidden = gpu.prefill_hidden_with(chunk, &mut |_| {
+                                anyhow::ensure!(!cancelled(), "embedding cancelled");
+                                Ok(())
+                            })?;
+                        } else {
+                            for &token in chunk {
+                                anyhow::ensure!(!cancelled(), "embedding cancelled");
+                                hidden = model.step_hidden(&mut state, token)?;
+                            }
+                        }
+                    }
+                    hidden
                 }
                 Command::Prefill(tokens, cancelled) => {
                     let mut logits = Vec::new();
@@ -435,7 +504,7 @@ fn run(
                 }
             };
             anyhow::ensure!(
-                logits.len() == model.cfg.n_vocab && logits.iter().all(|v| v.is_finite()),
+                logits.len() == width && logits.iter().all(|v| v.is_finite()),
                 "invalid model logits"
             );
             Ok(logits)

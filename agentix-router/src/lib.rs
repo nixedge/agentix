@@ -20,6 +20,27 @@ pub enum RouteTarget {
 #[derive(Default)]
 pub struct Router;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmbeddingTarget {
+    Qwen,
+    Llama,
+    Unknown,
+}
+
+pub fn route_embedding(
+    model: &str,
+    qwen_model: Option<&str>,
+    llama_models: &[String],
+) -> EmbeddingTarget {
+    if qwen_model == Some(model) {
+        EmbeddingTarget::Qwen
+    } else if llama_models.iter().any(|id| id == model) {
+        EmbeddingTarget::Llama
+    } else {
+        EmbeddingTarget::Unknown
+    }
+}
+
 impl Router {
     pub fn new() -> Self {
         Self

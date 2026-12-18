@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod budget;
+pub mod embeddings;
 pub mod engine;
 pub mod tokenizer;
 

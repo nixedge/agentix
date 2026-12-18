@@ -57,6 +57,7 @@ pub fn router(model_router: Arc<ModelRouter>, config: Config) -> anyhow::Result<
         .route("/v1/chat/completions", post(chat_completions_handler))
         .route("/v1/responses", post(responses_proxy_handler))
         .route("/v1/embeddings", post(embeddings_handler))
+        .route("/v1/embedding-profiles", get(embedding_profiles_handler))
         // Anthropic-native endpoint (for clients using the Anthropic SDK directly)
         .route("/v1/messages", post(messages_handler))
         // Ollama-compatible embedding endpoint (used by ingest/mcp-server)
@@ -102,6 +103,9 @@ async fn chat_completions_handler(
         RouteTarget::OpenAI => openai_proxy::proxy_chat(&state, headers, body).await,
         RouteTarget::OpenRouter => openai_proxy::proxy_openrouter(&state, headers, body).await,
         RouteTarget::Local | RouteTarget::LocalQwen => {
+            if target == RouteTarget::Local && !state.config.llama_enabled {
+                return llama_disabled(false);
+            }
             let socket = match target {
                 RouteTarget::LocalQwen => &state.config.qwen_socket,
                 _ => &state.llama_socket,
@@ -123,6 +127,9 @@ async fn embeddings_handler(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
+    if let Some(response) = embedding_route(&state, &headers, &body, "/v1/embeddings").await {
+        return response;
+    }
     let model = serde_json::from_slice::<serde_json::Value>(&body)
         .ok()
         .and_then(|v| v["model"].as_str().map(str::to_string))
@@ -155,6 +162,9 @@ async fn ollama_embed_handler(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
+    if let Some(response) = embedding_route(&state, &headers, &body, "/api/embed").await {
+        return response;
+    }
     let resp = proxy::forward(
         &state.llama_socket,
         axum::http::Method::POST,
@@ -214,11 +224,64 @@ async fn messages_handler(
     anthropic::proxy_messages(&state, headers, body).await
 }
 
+fn llama_disabled(capability: bool) -> Response {
+    let (status, code) = if capability {
+        (
+            StatusCode::NOT_IMPLEMENTED,
+            "backend_capability_unavailable",
+        )
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, "backend_unavailable")
+    };
+    (status, axum::Json(serde_json::json!({"error":{"type":code,"code":code,"message":"The llama backend is disabled for this deployment"}}))).into_response()
+}
+
+async fn embedding_route(
+    state: &AppState,
+    headers: &HeaderMap,
+    body: &axum::body::Bytes,
+    path: &str,
+) -> Option<Response> {
+    let value: serde_json::Value = match serde_json::from_slice(body) {
+        Ok(value) => value,
+        Err(_) => {
+            return Some((StatusCode::BAD_REQUEST, axum::Json(serde_json::json!({"error":{"type":"invalid_request","code":"invalid_request","message":"Invalid embedding JSON"}}))).into_response())
+        }
+    };
+    let Some(model) = value["model"].as_str().filter(|model| !model.is_empty()) else {
+        return Some((StatusCode::BAD_REQUEST, axum::Json(serde_json::json!({"error":{"type":"invalid_request","code":"invalid_request","message":"Embedding model must be a nonempty string"}}))).into_response());
+    };
+    match agentix_router::route_embedding(model, state.config.qwen_embedding_model.as_deref(), &state.config.llama_models) {
+        agentix_router::EmbeddingTarget::Qwen => Some(proxy::forward(&state.config.qwen_socket, axum::http::Method::POST, path, headers.clone(), Body::from(body.clone())).await),
+        agentix_router::EmbeddingTarget::Llama if state.config.llama_enabled => None,
+        agentix_router::EmbeddingTarget::Llama => Some(llama_disabled(false)),
+        agentix_router::EmbeddingTarget::Unknown => Some((StatusCode::NOT_FOUND, axum::Json(serde_json::json!({"error":{"type":"model_not_found","code":"model_not_found","message":"Embedding model is not configured"}}))).into_response()),
+    }
+}
+
+async fn embedding_profiles_handler(State(state): State<AppState>) -> Response {
+    if state.config.qwen_embedding_model.is_none() {
+        return axum::Json(serde_json::json!({"version":1,"state":"disabled","profiles":[]}))
+            .into_response();
+    }
+    proxy::forward(
+        &state.config.qwen_socket,
+        axum::http::Method::GET,
+        "/v1/embedding-profiles",
+        HeaderMap::new(),
+        Body::empty(),
+    )
+    .await
+}
+
 async fn responses_proxy_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
+    if !state.config.llama_enabled {
+        return llama_disabled(true);
+    }
     proxy::forward(
         &state.llama_socket,
         axum::http::Method::POST,
@@ -250,27 +313,28 @@ async fn models_handler(State(state): State<AppState>) -> impl IntoResponse {
         }
     }
 
-    // Ask the llama backend for its local models (best-effort)
-    let llama_resp = proxy::forward(
-        &state.llama_socket,
-        axum::http::Method::GET,
-        "/v1/models",
-        HeaderMap::new(),
-        Body::empty(),
-    )
-    .await;
+    if state.config.llama_enabled {
+        // Ask the llama backend for its local models (best-effort)
+        let llama_resp = proxy::forward(
+            &state.llama_socket,
+            axum::http::Method::GET,
+            "/v1/models",
+            HeaderMap::new(),
+            Body::empty(),
+        )
+        .await;
 
-    if llama_resp.status().is_success() {
-        let body_bytes = axum::body::to_bytes(llama_resp.into_body(), 1 << 20).await;
-        if let Ok(bytes) = body_bytes {
-            if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) {
-                if let Some(data) = val["data"].as_array() {
-                    models.extend_from_slice(data);
+        if llama_resp.status().is_success() {
+            let body_bytes = axum::body::to_bytes(llama_resp.into_body(), 1 << 20).await;
+            if let Ok(bytes) = body_bytes {
+                if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                    if let Some(data) = val["data"].as_array() {
+                        models.extend_from_slice(data);
+                    }
                 }
             }
         }
     }
-
     if state.config.anthropic_api_key.is_some() {
         models.push(
             serde_json::json!({"id":"claude-opus-4-7","object":"model","owned_by":"anthropic"}),
@@ -324,6 +388,7 @@ mod embedding_tests {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let host = format!("http://{}", listener.local_addr()?);
         let mut config = Config::from_env();
+        config.llama_models = vec!["fixture".into()];
         config.llama_socket = temp.path().join("missing.sock");
         config.ollama_base_url = host.clone();
         let calls = Arc::new(AtomicUsize::new(0));
@@ -367,6 +432,7 @@ mod embedding_tests {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let host = format!("http://{}", listener.local_addr()?);
         let mut config = Config::from_env();
+        config.llama_models = vec!["fixture".into()];
         config.llama_socket = socket;
         config.ollama_base_url = host.clone();
         let calls = Arc::new(AtomicUsize::new(0));
@@ -404,6 +470,7 @@ mod embedding_tests {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let host = format!("http://{}", listener.local_addr()?);
         let mut config = Config::from_env();
+        config.llama_models = vec!["fixture".into()];
         config.llama_socket = temp.path().join("missing.sock");
         config.ollama_base_url = upstream;
         let app = router(Arc::new(ModelRouter::new()), config)?;
@@ -453,6 +520,7 @@ mod qwen_tests {
             );
         let worker_task = tokio::spawn(async move { axum::serve(listener, worker).await });
         let mut config = Config::from_env();
+        config.llama_models = vec!["fixture".into()];
         config.qwen_socket = qwen;
         config.qwen_model = "qwen-test".into();
         config.llama_socket = temp.path().join("missing-llama.sock");
@@ -478,6 +546,139 @@ mod qwen_tests {
             .as_array()
             .is_some_and(|models| models.iter().any(|model| model["id"] == "qwen-test")));
         worker_task.abort();
+        gateway_task.abort();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod qwen_embedding_tests {
+    use super::*;
+    use axum::Json;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn embedding_routes_and_discovery_work_without_llama_or_fallback() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let socket = temp.path().join("qwen.sock");
+        let listener = tokio::net::UnixListener::bind(&socket)?;
+        let backend = Router::new()
+            .route(
+                "/api/embed",
+                post(|| async { Json(json!({"embeddings":[[1.,0.]],"profile_id":"expected"})) }),
+            )
+            .route(
+                "/v1/embeddings",
+                post(|| async {
+                    (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        [("retry-after", "2")],
+                        "embedding queue busy",
+                    )
+                }),
+            )
+            .route(
+                "/v1/embedding-profiles",
+                get(|| async { Json(json!({"version":1,"state":"ready","profiles":[]})) }),
+            )
+            .route(
+                "/v1/models",
+                get(|| async { Json(json!({"data":[{"id":"embedding"}]})) }),
+            );
+        let backend_task = tokio::spawn(async move { axum::serve(listener, backend).await });
+        let mut config = Config::from_env();
+        config.qwen_socket = socket;
+        config.qwen_embedding_model = Some("embedding".into());
+        config.llama_enabled = false;
+        config.llama_models = vec!["legacy".into()];
+        config.llama_socket = temp.path().join("missing.sock");
+        config.ollama_base_url = "http://127.0.0.1:1".into();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let host = format!("http://{}", listener.local_addr()?);
+        let app = router(Arc::new(ModelRouter::new()), config)?;
+        let gateway_task = tokio::spawn(async move { axum::serve(listener, app).await });
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(2))
+            .build()?;
+        for invalid in ["{", "{}", r#"{"model":3}"#] {
+            let response = client
+                .post(format!("{host}/api/embed"))
+                .body(invalid)
+                .send()
+                .await?;
+            assert_eq!(response.status(), 400);
+            assert_eq!(
+                response.json::<Value>().await?["error"]["code"],
+                "invalid_request"
+            );
+        }
+        let body = json!({"model":"embedding","input":"example"});
+        let embedded: Value = client
+            .post(format!("{host}/api/embed"))
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        assert_eq!(embedded["profile_id"], "expected");
+        let busy = client
+            .post(format!("{host}/v1/embeddings"))
+            .json(&body)
+            .send()
+            .await?;
+        assert_eq!(busy.status(), 503);
+        assert_eq!(
+            busy.headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok()),
+            Some("2")
+        );
+        assert_eq!(busy.text().await?, "embedding queue busy");
+        for (model, status) in [("unknown/provider", 404), ("legacy", 503)] {
+            assert_eq!(
+                client
+                    .post(format!("{host}/api/embed"))
+                    .json(&json!({"model":model,"input":"example"}))
+                    .send()
+                    .await?
+                    .status()
+                    .as_u16(),
+                status
+            );
+        }
+        assert!(client
+            .get(format!("{host}/v1/embedding-profiles"))
+            .send()
+            .await?
+            .status()
+            .is_success());
+        assert!(client
+            .get(format!("{host}/v1/models"))
+            .send()
+            .await?
+            .status()
+            .is_success());
+        for path in ["/v1/responses", "/api/pull", "/api/show"] {
+            assert_eq!(
+                client
+                    .post(format!("{host}{path}"))
+                    .json(&json!({}))
+                    .send()
+                    .await?
+                    .status(),
+                501
+            );
+        }
+        assert_eq!(
+            client
+                .get(format!("{host}/api/tags"))
+                .send()
+                .await?
+                .status(),
+            501
+        );
+        backend_task.abort();
         gateway_task.abort();
         Ok(())
     }

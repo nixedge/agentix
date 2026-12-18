@@ -1,0 +1,90 @@
+### /tmp/agentix-040-local-20261218/corpus:embeddings.rs:50-98  [function]  (rrf=0.0328)
+```rust
+    pub fn open(
+        model: PathBuf,
+        tokenizer_files: &[PathBuf],
+        profile: EmbeddingProfile,
+        options: Options,
+        lease: Option<agentix_gpu::Lease>,
+    ) -> Result<Self> {
+        profile.validate().map_err(Error::Invalid)?;
+        if options.backend != "cpu" && options.backend != "cuda" {
+            return Err(Error::Invalid("embeddings support cpu and cuda only"));
+        }
+        if options.context != profile.max_input_tokens {
+            return Err(Error::Invalid("embedding context must match profile"));
+        }
+        if file_sha256(&model)? != profile.model_sha256
+            || tokenizer_digest(tokenizer_files)? != profile.tokenizer_sha256
+        {
+            return Err(Error::Invalid("embedding artifact checksum mismatch"));
+        }
+        let tokenizer_path = tokenizer_files
+            .first()
+            .ok_or(Error::Invalid("missing tokenizer artifact"))?;
+        let mut tokenizer = Tokenizer::from_file(tokenizer_path)
+            .map_err(|e| Error::Backend(format!("embedding tokenizer: {e}")))?;
+        tokenizer.with_padding(None);
+        tokenizer
+            .with_truncation(None)
+            .map_err(|e| Error::Backend(e.to_string()))?;
+        let engine = Engine::open_with_lease(model, options, lease)?;
+        if engine.info.architecture != "qwen3" || profile.dimensions > engine.info.hidden_size {
+            return Err(Error::Invalid(
+                "GGUF architecture or dimensions do not match embedding profile",
+            ));
+        }
+        if tokenizer
+            .get_vocab(true)
+            .values()
+            .any(|&id| id as usize >= engine.info.vocabulary)
+        {
+            return Err(Error::Invalid(
+                "embedding tokenizer exceeds model vocabulary",
+            ));
+        }
+        Ok(Self {
+            engine,
+            tokenizer,
+            profile,
+        })
+    }
+```
+
+### /tmp/agentix-040-local-20261218/corpus:router.rs:30-42  [function]  (rrf=0.0313)
+```rust
+pub fn route_embedding(
+    model: &str,
+    qwen_model: Option<&str>,
+    llama_models: &[String],
+) -> EmbeddingTarget {
+    if qwen_model == Some(model) {
+        EmbeddingTarget::Qwen
+    } else if llama_models.iter().any(|id| id == model) {
+        EmbeddingTarget::Llama
+    } else {
+        EmbeddingTarget::Unknown
+    }
+}
+```
+
+### /tmp/agentix-040-local-20261218/corpus:embeddings.rs:100-116  [function]  (rrf=0.0310)
+```rust
+    pub fn prepare(&self, text: &str, role: InputType) -> Result<Vec<u32>> {
+        if text.is_empty() {
+            return Err(Error::Invalid("empty embedding input"));
+        }
+        let encoded = self
+            .tokenizer
+            .encode(self.profile.prepare(text, role), true)
+            .map_err(|e| Error::Backend(format!("embedding tokenization: {e}")))?;
+        let tokens = encoded.get_ids();
+        if tokens.is_empty() {
+            return Err(Error::Invalid("input encodes to no tokens"));
+        }
+        if tokens.len() > self.profile.max_input_tokens {
+            return Err(Error::Capacity("embedding context"));
+        }
+        Ok(tokens.to_vec())
+    }
+```

@@ -180,6 +180,18 @@ impl<'a> Model<'a> {
     /// Run one token; returns logits over the vocabulary.
     pub fn step(&self, st: &mut State, token: u32) -> Vec<f32> { self.step_h(st, token).0 }
 
+    /// Dense Qwen3 embedding forward, including the learned final RMSNorm but no vocabulary projection.
+    pub fn step_hidden(&self, st: &mut State, token: u32) -> anyhow::Result<Vec<f32>> {
+        anyhow::ensure!(self.cfg.arch == "qwen3" && !self.cfg.is_moe(), "embedding requires dense qwen3");
+        anyhow::ensure!((token as usize) < self.cfg.n_vocab, "token exceeds model vocabulary");
+        let mut x = self.embed(token);
+        for il in 0..self.cfg.n_layer { self.block(il, &mut x, &mut st.layers[il], st.pos); }
+        st.pos += 1;
+        let mut h = vec![0.0; self.cfg.n_embd];
+        ops::rms_norm(&x, &self.w.get("output_norm.weight")?.to_f32(), self.cfg.eps, &mut h);
+        Ok(h)
+    }
+
     /// Run one token; returns logits and the last hidden state (before output_norm).
     pub fn step_h(&self, st: &mut State, token: u32) -> (Vec<f32>, Vec<f32>) {
         if self.cfg.hc_n > 0 { return self.step_hc(st, token); }

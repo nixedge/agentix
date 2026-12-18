@@ -1,6 +1,7 @@
 //! Persistent local search storage shared by ingestion and retrieval.
 pub mod server;
 pub mod transport;
+use agentix_api::embeddings::{configured_profile, EmbeddingProfile, QWEN_EMBEDDING_MODEL};
 use anyhow::{ensure, Context, Result};
 use arrow_array::{
     builder::{FixedSizeListBuilder, Float32Builder, ListBuilder, StringBuilder},
@@ -40,6 +41,16 @@ pub const COLLECTIONS: &[&str] = &[
 ];
 const VERSION: &str = "1";
 const CANDIDATES: usize = 60;
+const IDENTITY_FILE: &str = ".agentix-store-identity.json";
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct StoreIdentity {
+    version: u32,
+    model: String,
+    dimensions: usize,
+    profile: Option<EmbeddingProfile>,
+}
 
 pub fn embedding_model() -> String {
     std::env::var("EMBED_MODEL")
@@ -157,6 +168,7 @@ pub struct Store {
     path: PathBuf,
     model: String,
     dimensions: usize,
+    profile: Option<EmbeddingProfile>,
     writer: Arc<Mutex<()>>,
     nprobes: usize,
     ef: usize,
@@ -174,23 +186,30 @@ impl Drop for WriteGuard {
 }
 impl Store {
     pub async fn from_env() -> Result<Self> {
+        let profile = configured_profile().map_err(anyhow::Error::msg)?;
+        let model = profile
+            .as_ref()
+            .map(|p| p.model_id.clone())
+            .unwrap_or_else(embedding_model);
+        ensure!(
+            profile.is_some() || model != QWEN_EMBEDDING_MODEL,
+            "Qwen embeddings require EMBED_PROFILE"
+        );
+        let dimensions = match &profile {
+            Some(p) => p.dimensions,
+            None => std::env::var("EMBED_DIMENSIONS")
+                .unwrap_or_else(|_| "1536".into())
+                .parse()
+                .context("invalid EMBED_DIMENSIONS")?,
+        };
         if let Some(url) = std::env::var_os("AGENTIX_STORE_URL") {
             let url = url.to_str().context("AGENTIX_STORE_URL must be UTF-8")?;
             ensure!(
                 std::env::var_os("AGENTIX_LANCE_PATH").is_none(),
                 "set AGENTIX_STORE_URL or AGENTIX_LANCE_PATH, not both"
             );
-            let dimensions = std::env::var("EMBED_DIMENSIONS")
-                .unwrap_or_else(|_| "1536".into())
-                .parse()
-                .context("invalid EMBED_DIMENSIONS")?;
-            return Self::connect(
-                url,
-                transport::credential()?,
-                &embedding_model(),
-                dimensions,
-            )
-            .await;
+            return Self::connect_inner(url, transport::credential()?, &model, dimensions, profile)
+                .await;
         }
         let path = match std::env::var_os("AGENTIX_LANCE_PATH") {
             Some(path) => PathBuf::from(path),
@@ -206,11 +225,7 @@ impl Store {
                 root.join("agentix/index")
             }
         };
-        let dimensions = std::env::var("EMBED_DIMENSIONS")
-            .unwrap_or_else(|_| "1536".into())
-            .parse()
-            .context("invalid EMBED_DIMENSIONS")?;
-        let mut store = Self::open(&path, &embedding_model(), dimensions).await?;
+        let mut store = Self::open_inner(&path, &model, dimensions, profile).await?;
         store.nprobes = std::env::var("LANCE_NPROBES")
             .unwrap_or_else(|_| "20".into())
             .parse()
@@ -226,6 +241,24 @@ impl Store {
         Ok(store)
     }
     pub async fn open(path: &Path, model: &str, dimensions: usize) -> Result<Self> {
+        Self::open_inner(path, model, dimensions, None).await
+    }
+    pub async fn open_with_profile(path: &Path, profile: EmbeddingProfile) -> Result<Self> {
+        profile.validate().map_err(anyhow::Error::msg)?;
+        Self::open_inner(
+            path,
+            &profile.model_id.clone(),
+            profile.dimensions,
+            Some(profile),
+        )
+        .await
+    }
+    async fn open_inner(
+        path: &Path,
+        model: &str,
+        dimensions: usize,
+        profile: Option<EmbeddingProfile>,
+    ) -> Result<Self> {
         ensure!(
             !model.is_empty() && (1..=65536).contains(&dimensions),
             "invalid embedding model/dimensions"
@@ -246,10 +279,12 @@ impl Store {
             path,
             model: model.into(),
             dimensions,
+            profile,
             writer: Arc::new(Mutex::new(())),
             nprobes: 20,
             ef: 100,
         };
+        store.check_identity().await?;
         for name in store.local_connection()?.table_names().execute().await? {
             ensure!(
                 name == "metadata" || COLLECTIONS.contains(&name.as_str()),
@@ -265,17 +300,42 @@ impl Store {
         model: &str,
         dimensions: usize,
     ) -> Result<Self> {
+        Self::connect_inner(url, token, model, dimensions, None).await
+    }
+    pub async fn connect_with_profile(
+        url: &str,
+        token: Option<String>,
+        profile: EmbeddingProfile,
+    ) -> Result<Self> {
+        profile.validate().map_err(anyhow::Error::msg)?;
+        Self::connect_inner(
+            url,
+            token,
+            &profile.model_id.clone(),
+            profile.dimensions,
+            Some(profile),
+        )
+        .await
+    }
+    async fn connect_inner(
+        url: &str,
+        token: Option<String>,
+        model: &str,
+        dimensions: usize,
+        profile: Option<EmbeddingProfile>,
+    ) -> Result<Self> {
         ensure!(
             !model.is_empty() && (1..=65536).contains(&dimensions),
             "invalid embedding model/dimensions"
         );
-        let remote = Remote::connect(url, token, model, dimensions).await?;
+        let remote = Remote::connect(url, token, model, dimensions, profile.as_ref()).await?;
         Ok(Self {
             connection: None,
             remote: Some(remote),
             path: PathBuf::new(),
             model: model.into(),
             dimensions,
+            profile,
             writer: Arc::new(Mutex::new(())),
             nprobes: 20,
             ef: 100,
@@ -292,6 +352,48 @@ impl Store {
     pub fn dimensions(&self) -> usize {
         self.dimensions
     }
+    pub fn embedding_profile(&self) -> Option<&EmbeddingProfile> {
+        self.profile.as_ref()
+    }
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+    fn identity(&self) -> StoreIdentity {
+        StoreIdentity {
+            version: 1,
+            model: self.model.clone(),
+            dimensions: self.dimensions,
+            profile: self.profile.clone(),
+        }
+    }
+    async fn check_identity(&self) -> Result<bool> {
+        let bytes = match tokio::fs::read(self.path.join(IDENTITY_FILE)).await {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        let stored: StoreIdentity =
+            serde_json::from_slice(&bytes).context("invalid store embedding identity manifest")?;
+        ensure!(
+            stored == self.identity(),
+            "store embedding model/dimensions/profile mismatch; use a separate index directory"
+        );
+        Ok(true)
+    }
+    async fn establish_identity(&self) -> Result<()> {
+        if self.check_identity().await? {
+            return Ok(());
+        }
+        // The caller holds the directory-wide writer lock. Validate every old
+        // table before establishing identity, including metadata-only indexes.
+        for name in self.local_connection()?.table_names().execute().await? {
+            self.table(&name).await?;
+        }
+        let temporary = self.path.join(".agentix-store-identity.pending");
+        tokio::fs::write(&temporary, serde_json::to_vec(&self.identity())?).await?;
+        tokio::fs::rename(temporary, self.path.join(IDENTITY_FILE)).await?;
+        Ok(())
+    }
     async fn lock(&self) -> Result<WriteGuard> {
         let guard = self.writer.clone().lock_owned().await;
         let file = OpenOptions::new()
@@ -302,12 +404,15 @@ impl Store {
             .open(self.path.join(".writer.lock"))?;
         fs2::FileExt::try_lock_exclusive(&file)
             .context("index is busy: another process is writing; retry after it completes")?;
-        Ok(WriteGuard {
+        let guard = WriteGuard {
             file,
             _mutex: guard,
-        })
+        };
+        self.establish_identity().await?;
+        Ok(guard)
     }
     async fn table(&self, name: &str) -> Result<Option<Table>> {
+        self.check_identity().await?;
         ensure!(
             name == "metadata" || COLLECTIONS.contains(&name),
             "unknown collection {name}"
@@ -322,6 +427,25 @@ impl Store {
             schema.metadata().get("agentix.schema").map(String::as_str) == Some(VERSION),
             "incompatible Agentix schema in {name}"
         );
+        let stored_profile = schema
+            .metadata()
+            .get("agentix.embedding_profile")
+            .map(|v| serde_json::from_str::<EmbeddingProfile>(v))
+            .transpose()?;
+        ensure!(
+            schema.metadata().contains_key("agentix.profile_id") == stored_profile.is_some(),
+            "incomplete embedding profile metadata in {name}"
+        );
+        ensure!(
+            stored_profile == self.profile,
+            "embedding profile mismatch in {name}; use a separate index directory"
+        );
+        if let Some(profile) = &self.profile {
+            ensure!(
+                schema.metadata().get("agentix.profile_id") == Some(&profile.id()),
+                "embedding profile identity mismatch in {name}"
+            );
+        }
         if name != "metadata" {
             ensure!(
                 schema.metadata().get("agentix.model") == Some(&self.model),
@@ -335,6 +459,10 @@ impl Store {
         Ok(Some(table))
     }
     fn validate_vector(&self, vector: &[f32]) -> Result<()> {
+        if self.profile.is_some() {
+            agentix_api::embeddings::validate_vector(vector, self.dimensions)
+                .map_err(anyhow::Error::msg)?;
+        }
         ensure!(
             vector.len() == self.dimensions
                 && vector.iter().all(|x| x.is_finite())
@@ -436,11 +564,18 @@ impl Store {
             ("projects", Arc::new(projects.finish())),
             ("embedding", Arc::new(vectors.finish())),
         ];
-        let metadata = HashMap::from([
+        let mut metadata = HashMap::from([
             ("agentix.schema".into(), VERSION.into()),
             ("agentix.model".into(), self.model.clone()),
             ("agentix.dimensions".into(), self.dimensions.to_string()),
         ]);
+        if let Some(profile) = &self.profile {
+            metadata.insert(
+                "agentix.embedding_profile".into(),
+                serde_json::to_string(profile)?,
+            );
+            metadata.insert("agentix.profile_id".into(), profile.id());
+        }
         let schema = Schema::new_with_metadata(
             columns
                 .iter()
@@ -1069,12 +1204,20 @@ impl Store {
             Arc::new(StringArray::from(vec![key])),
             Arc::new(StringArray::from(vec![value.to_string()])),
         ];
+        let mut metadata = HashMap::from([("agentix.schema".into(), VERSION.into())]);
+        if let Some(profile) = &self.profile {
+            metadata.insert(
+                "agentix.embedding_profile".into(),
+                serde_json::to_string(profile)?,
+            );
+            metadata.insert("agentix.profile_id".into(), profile.id());
+        }
         let schema = Arc::new(Schema::new_with_metadata(
             names
                 .iter()
                 .map(|n| Field::new(*n, DataType::Utf8, false))
                 .collect::<Vec<_>>(),
-            HashMap::from([("agentix.schema".into(), VERSION.into())]),
+            metadata,
         ));
         let batch = RecordBatch::try_new(schema, arrays)?;
         if let Some(table) = self.table("metadata").await? {

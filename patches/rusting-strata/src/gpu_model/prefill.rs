@@ -3,6 +3,7 @@
 //! copied into a small staging area, a group of them at a time, each group's copy beside the previous group's GEMMs.
 
 use super::{Ffn, GpuModel, HcAt, Mixer};
+use anyhow::Context;
 use crate::backend::{Backend, Buf, GEMM_BM, SAME_X};
 use crate::expert_cache::MATS;
 use crate::model::Model;
@@ -42,21 +43,23 @@ impl Scratch {
         let hd = c.hc_n.max(1) * ne;
         let (h, base) = (hd * chunk, (hd + ne) * chunk); // x (hc_n streams a token) at 0, then h
         let mut at = base;
-        let mut take = |n: usize| { let o = at; at += n * chunk; o };
+        let mut take = |n: usize| { at = at.next_multiple_of(4); let o = at; at += n * chunk; o };
         let (a, b, c2, d, e) = (take((2 * q).max(channels).max(2 * ne)), take(q.max(c.ssm_d_inner)), take(channels.max(3 * kv).max(if c.idx_top_k > 0 { (1 + 2 * super::QSA_H) * super::QSA_D } else { 0 })), take(q.max(c.ssm_d_inner)), take(2 * nv));
         let mix_end = at;
         at = base;
-        let mut take = |n: usize| { let o = at; at += n * chunk; o };
+        // Dense models still reserve a top-k weight slot. At small chunk sizes it
+        // must not misalign the following FFN rows used by vectorized kernels.
+        let mut take = |n: usize| { at = at.next_multiple_of(4); let o = at; at += n * chunk; o };
         let (rl, wts, ge) = (take(c.n_expert), take(k), take((k * c.n_ff_exp).max(c.n_ff)));
         let (ye, shg, shy, sg) = (take(k * ne), take(c.n_ff_shexp), take(ne), take(1));
         let mut total = at.max(mix_end);
         let (mut xn, mut lo, mut hg, mut pk, mut pq, mut pg, mut pn, mut pv, mut inj, mut mix, mut mo, mut emb) = Default::default();
         if c.hc_n > 0 {
             at = base;
-            let mut take = |n: usize| { let o = at; at += n * chunk; o };
+            let mut take = |n: usize| { at = at.next_multiple_of(4); let o = at; at += n * chunk; o };
             (xn, lo, hg, pk, pq, pg, pn, pv) = (take(hd), take(c.hc_rank), take(hd), take(hd), take(hd), take(hd), take(hd), take(ne));
             at = at.max(total);
-            let mut take = |n: usize| { let o = at; at += n * chunk; o };
+            let mut take = |n: usize| { at = at.next_multiple_of(4); let o = at; at += n * chunk; o };
             (inj, mix, mo, emb) = (take(c.hc_n), take(ne), take(ne), take(ne));
             total = at;
         }
@@ -73,6 +76,24 @@ impl Scratch {
 }
 
 impl GpuModel<'_> {
+    /// Dense Qwen3 prefill ending at learned final RMSNorm, without decode/logit projection.
+    pub fn prefill_hidden_with(&mut self, tokens: &[u32], between: &mut dyn FnMut(&mut Self) -> anyhow::Result<()>) -> anyhow::Result<Vec<f32>> {
+        anyhow::ensure!(self.m.cfg.arch == "qwen3" && !self.m.cfg.is_moe(), "embedding requires dense qwen3");
+        anyhow::ensure!(!tokens.is_empty() && tokens.iter().all(|&t| (t as usize) < self.m.cfg.n_vocab), "invalid embedding tokens");
+        anyhow::ensure!(tokens.len() <= self.ctx.saturating_sub(self.pos), "embedding context full");
+        let chunk = self.pf.as_ref().context("embedding requires prefill scratch")?.chunk;
+        for ch in tokens.chunks(chunk) {
+            between(self)?;
+            self.prefill_chunk(ch, None)?;
+        }
+        let s = self.tail();
+        let n = s.m.cfg.n_embd;
+        let norm = s.output_norm.as_ref().context("missing embedding output norm")?;
+        let h = &s.bufs["h"];
+        s.gpu.rms_norm(s.x.addr(), 0, norm.ptr, h.addr(), 0, n, 1, s.m.cfg.eps)?;
+        s.gpu.get::<f32>(h, 0, n)
+    }
+
     /// Run `tokens` from the current position; returns the logits after the last one. Short prompts (and models
     /// loaded without a prefill chunk) go through the decode step.
     pub fn prefill(&mut self, tokens: &[u32]) -> anyhow::Result<Vec<f32>> { self.prefill_with(tokens, &mut |_| Ok(())) }

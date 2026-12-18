@@ -11,7 +11,8 @@
     qwenSock = "${socketDir}/qwen.sock";
     whisperSock = "${socketDir}/whisper.sock";
     gpuSock = "/run/agentix-gpu/coordinator.sock";
-    gpuRoles = lib.optional cfg.qwen.enable "qwen" ++ lib.optional cfg.llama.enable "llama" ++ lib.optional cfg.whisper.enable "whisper";
+    qwenEmbedding = import ../../nix/qwen-embedding.nix {inherit pkgs;};
+    gpuRoles = lib.optional cfg.qwen.enable "qwen" ++ lib.optional (cfg.qwen.enable && cfg.qwen.embedding.enable) "qwen-embedding" ++ lib.optional cfg.llama.enable "llama" ++ lib.optional cfg.whisper.enable "whisper";
     gpuPlans =
       lib.mapAttrs (_: plan: {
         peak_bytes = plan.peakBytes;
@@ -30,7 +31,7 @@
         AGENTIX_GPU_PLANS = builtins.toJSON gpuPlans;
       };
 
-    anyEnabled = cfg.gpu.enable || cfg.daemon.enable || cfg.llama.enable || cfg.qwen.enable || cfg.whisper.enable || cfg.agent.enable;
+    anyEnabled = cfg.gpu.enable || cfg.daemon.enable || cfg.llama.enable || cfg.qwen.enable || cfg.qwen.embedding.enable || cfg.whisper.enable || cfg.agent.enable;
   in {
     options.services.agentix = {
       gpu = {
@@ -93,6 +94,59 @@
         };
       };
       qwen = {
+        embedding = {
+          enable = lib.mkEnableOption "resident Qwen3 embedding role in the Qwen worker";
+          model = lib.mkOption {
+            type = lib.types.str;
+            default = "Qwen/Qwen3-Embedding-0.6B";
+            description = "Exact public embedding model ID; must match the profile.";
+          };
+          gguf = lib.mkOption {
+            type = lib.types.path;
+            default = qwenEmbedding.model;
+            description = "Immutable pinned embedding GGUF.";
+          };
+          tokenizer = lib.mkOption {
+            type = lib.types.path;
+            default = qwenEmbedding.tokenizer;
+            description = "Pinned embedding tokenizer.json.";
+          };
+          tokenizerConfig = lib.mkOption {
+            type = lib.types.path;
+            default = qwenEmbedding.tokenizerConfig;
+            description = "Pinned tokenizer_config.json.";
+          };
+          profile = lib.mkOption {
+            type = lib.types.path;
+            default = qwenEmbedding.mkProfile {maxInputTokens = cfg.qwen.embedding.context;};
+            description = "Complete embedding profile; use the same file for storage/index/query clients.";
+          };
+          context = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 8192;
+            description = "Prepared input limit; must match the profile and GPU plan.";
+          };
+          prefillChunk = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 256;
+            description = "Embedding prefill chunk size.";
+          };
+          queue = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 8;
+            description = "Queued embedding requests in addition to active work.";
+          };
+          batch = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 16;
+            description = "Maximum embedding inputs per request.";
+          };
+          batchTokens = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 16384;
+            description = "Maximum prepared tokens per batch.";
+          };
+        };
         expertMaxBytes = lib.mkOption {
           type = lib.types.ints.positive;
           default = 25769803776;
@@ -188,6 +242,11 @@
           default = 1536;
           description = "Stored embedding dimensions; must match all clients.";
         };
+        embedProfile = lib.mkOption {
+          type = lib.types.nullOr lib.types.path;
+          default = null;
+          description = "Complete embedding profile for a new index; model/dimensions and every client must match. Null retains legacy identity.";
+        };
         openFirewall = lib.mkOption {
           type = lib.types.bool;
           default = false;
@@ -226,6 +285,11 @@
           type = lib.types.str;
           default = "http://localhost:11434";
           description = "Ollama instance used as fallback for embedding proxying.";
+        };
+        embeddingModels = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = ["hf.co/jinaai/jina-code-embeddings-1.5b-GGUF:Q8_0"];
+          description = "Legacy embedding identities allowed through llama or its fallback, in addition to preloaded models. Qwen embeddings are configured separately.";
         };
 
         piperVoicesDir = lib.mkOption {
@@ -441,6 +505,9 @@
             }
             // lib.optionalAttrs (cfg.storage.tokenFile != null) {
               AGENTIX_STORE_TOKEN_FILE = "%d/store-token";
+            }
+            // lib.optionalAttrs (cfg.storage.embedProfile != null) {
+              EMBED_PROFILE = toString cfg.storage.embedProfile;
             };
           serviceConfig = {
             ExecStart = "${cfg.storage.package}/bin/agentix-store-server";
@@ -463,6 +530,12 @@
       })
       # ── Shared: user, group, socket dir, model store ─────────────────────────
       (lib.mkIf anyEnabled {
+        assertions = [
+          {
+            assertion = !cfg.qwen.embedding.enable || cfg.qwen.enable;
+            message = "services.agentix.qwen.embedding requires services.agentix.qwen.enable.";
+          }
+        ];
         users.users.agentix = {
           isSystemUser = true;
           group = "agentix";
@@ -494,6 +567,10 @@
             message = "Managed Qwen requires a measured services.agentix.gpu.plans entry for its model.";
           }
           {
+            assertion = !cfg.qwen.embedding.enable || (cfg.qwen.enable && builtins.hasAttr cfg.qwen.embedding.model cfg.gpu.plans);
+            message = "Managed embeddings require the Qwen worker and a separately measured dense model GPU plan.";
+          }
+          {
             assertion = !cfg.qwen.enable || (cfg.qwen.compute == "cuda" && cfg.qwen.cudaDevice == cfg.gpu.device);
             message = "Shared NVIDIA memory requires Qwen CUDA on services.agentix.gpu.device.";
           }
@@ -505,7 +582,7 @@
         systemd.services.agentix-gpu-coordinator = {
           description = "Agentix shared GPU memory admission";
           wantedBy = ["multi-user.target"];
-          before = map (role: "agentix-${role}.service") gpuRoles;
+          before = map (role: "agentix-${role}.service") (lib.filter (role: role != "qwen-embedding") gpuRoles);
           path = [config.hardware.nvidia.package];
           environment = {
             AGENTIX_GPU_COORDINATOR = gpuSock;
@@ -534,6 +611,10 @@
             assertion = cfg.qwen.shards != [] && builtins.length cfg.qwen.shards == builtins.length cfg.qwen.expectedShardSha256;
             message = "services.agentix.qwen requires a nonempty shard list and one SHA256 per shard.";
           }
+          {
+            assertion = !cfg.qwen.embedding.enable || (builtins.elem cfg.qwen.compute ["cpu" "cuda"] && cfg.qwen.embedding.context <= 32768 && cfg.qwen.embedding.prefillChunk <= cfg.qwen.embedding.context);
+            message = "Qwen embeddings require CPU/CUDA with a valid context and prefill chunk.";
+          }
         ];
         systemd.services.agentix-qwen = {
           description = "Agentix RustingStrata Qwen inference worker";
@@ -554,6 +635,17 @@
               AGENTIX_QWEN_VRAM_MARGIN = toString cfg.qwen.vramMargin;
               AGENTIX_QWEN_EXPERT_MAX_BYTES = toString cfg.qwen.expertMaxBytes;
               AGENTIX_QWEN_GPU_SOCKET = "${socketDir}/qwen-gpu.sock";
+            }
+            // lib.optionalAttrs cfg.qwen.embedding.enable {
+              AGENTIX_QWEN_EMBED_ENABLE = "true";
+              AGENTIX_QWEN_EMBED_PROFILE = toString cfg.qwen.embedding.profile;
+              AGENTIX_QWEN_EMBED_GGUF = toString cfg.qwen.embedding.gguf;
+              AGENTIX_QWEN_EMBED_TOKENIZERS = "${cfg.qwen.embedding.tokenizer}:${cfg.qwen.embedding.tokenizerConfig}";
+              AGENTIX_QWEN_EMBED_COMPUTE = cfg.qwen.compute;
+              AGENTIX_QWEN_EMBED_CHUNK = toString cfg.qwen.embedding.prefillChunk;
+              AGENTIX_QWEN_EMBED_QUEUE = toString cfg.qwen.embedding.queue;
+              AGENTIX_QWEN_EMBED_BATCH = toString cfg.qwen.embedding.batch;
+              AGENTIX_QWEN_EMBED_BATCH_TOKENS = toString cfg.qwen.embedding.batchTokens;
             }
             // cfg.qwen.extraEnv // gpuEnv "qwen";
           serviceConfig = {
@@ -590,11 +682,16 @@
               AGENTIX_GATEWAY_HOST = cfg.daemon.host;
               AGENTIX_GATEWAY_PORT = toString cfg.daemon.port;
               AGENTIX_LLAMA_SOCKET = llamaSock;
+              AGENTIX_LLAMA_ENABLE = lib.boolToString cfg.llama.enable;
+              AGENTIX_LLAMA_MODELS = lib.concatStringsSep "," (lib.unique (cfg.daemon.embeddingModels ++ cfg.llama.preloadedModels));
               AGENTIX_QWEN_SOCKET = qwenSock;
               AGENTIX_QWEN_MODEL = cfg.qwen.model;
               AGENTIX_WHISPER_SOCKET = whisperSock;
               OLLAMA_BASE_URL = cfg.daemon.ollamaBaseUrl;
               AGENTIX_PIPER_VOICES_DIR = toString cfg.daemon.piperVoicesDir;
+            }
+            // lib.optionalAttrs (cfg.qwen.enable && cfg.qwen.embedding.enable) {
+              AGENTIX_QWEN_EMBED_MODEL = cfg.qwen.embedding.model;
             }
             // cfg.daemon.extraEnv;
 

@@ -16,4 +16,9 @@
     rustc --edition=2021 -O ${./fixtures/qwen.rs} -o fixture
     ./fixture "$out"
   '';
+  embeddingModel = pkgs.runCommand "agentix-synthetic-qwen3-embedding-q8.gguf" {nativeBuildInputs = [toolchain pkgs.stdenv.cc];} ''
+    rustc --edition=2021 -O ${./fixtures/qwen.rs} -o fixture
+    ./fixture "$out" embedding
+    test "$(stat -c %s "$out")" -lt 50000000
+  '';
 }

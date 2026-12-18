@@ -7,6 +7,7 @@
   }: let
     toolchain = inputs'.fenix.packages.stable.toolchain;
     qwenFixtures = import ../nix/qwen-fixtures.nix {inherit pkgs toolchain;};
+    qwenEmbedding = import ../nix/qwen-embedding.nix {inherit pkgs;};
     whisperFixture = pkgs.fetchurl {
       name = "ggml-tiny.en.bin";
       url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin";
@@ -388,6 +389,15 @@
     checks.assistant-lance = assistantLanceCheck;
     checks.assistant-api = assistantApiCheck;
     checks.agentix-store = agentixStoreCheck;
+    checks.qwen-embedding-config = let
+      report = import ../nix/tests/qwen-embedding-module.nix {
+        inherit (inputs.nixpkgs.lib) nixosSystem;
+        module = inputs.self.nixosModules.agentix;
+      };
+    in
+      pkgs.runCommand "agentix-qwen-embedding-config" {report = builtins.toJSON report;} ''
+        printf '%s\n' "$report" > "$out"
+      '';
 
     devShells.assistant = pkgs.mkShell {
       packages = [toolchain pkgs.alejandra pkgs.ffmpeg-headless];
@@ -399,6 +409,11 @@
     packages =
       memberPackages
       // {
+        qwen-embedding-model = qwenEmbedding.model;
+        qwen-embedding-tokenizer = qwenEmbedding.tokenizer;
+        qwen-embedding-tokenizer-config = qwenEmbedding.tokenizerConfig;
+        qwen-embedding-profile = qwenEmbedding.profile;
+        qwen-embedding-fixture = qwenFixtures.embeddingModel;
         agentix-gpu-coordinator = memberPackages.agentix-gpu.overrideAttrs (old: {
           doCheck = true;
           meta = (old.meta or {}) // {mainProgram = "agentix-gpu-coordinator";};
@@ -412,6 +427,7 @@
           AGENTIX_QWEN_TOKENIZER_PATH = qwenFixtures.tokenizer;
           AGENTIX_QWEN_TEMPLATE_PATH = qwenFixtures.template;
           AGENTIX_QWEN_TEST_MODEL = qwenFixtures.model;
+          AGENTIX_QWEN_EMBED_TEST_MODEL = qwenFixtures.embeddingModel;
           postInstall = ''
             mkdir -p $out/share/doc/agentix-qwen $out/lib
             cp target/release/libagentix_qwen.rlib $out/lib/
@@ -434,6 +450,7 @@
               AGENTIX_QWEN_TOKENIZER_PATH = qwenFixtures.tokenizer;
               AGENTIX_QWEN_TEMPLATE_PATH = qwenFixtures.template;
               AGENTIX_QWEN_TEST_MODEL = qwenFixtures.model;
+              AGENTIX_QWEN_EMBED_TEST_MODEL = qwenFixtures.embeddingModel;
               postInstall = ''
                 mkdir -p $out/share/doc/agentix-qwen
                 cp agentix-qwen/PROVENANCE.md agentix-qwen/RUSTINGSTRATA-LICENSE.md $out/share/doc/agentix-qwen/

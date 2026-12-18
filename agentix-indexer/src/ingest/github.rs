@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 
-use super::embed::embed_batch;
+use super::embed::embed_batch_for_store as embed_batch;
 
 const GITHUB_API: &str = "https://api.github.com";
 const PAGE_SIZE: usize = 100;
@@ -351,7 +351,7 @@ async fn flush_issues(
         })
         .collect();
     let texts: Vec<&str> = contents.iter().map(String::as_str).collect();
-    let embeddings = embed_batch(&texts).await?;
+    let embeddings = embed_batch(pool, &texts).await?;
 
     for (issue, emb) in pending.iter().zip(embeddings.iter()) {
         let content = make_content(
@@ -451,7 +451,7 @@ async fn flush_prs(
         .map(|pr| make_content(pr["title"].as_str().unwrap_or(""), pr["body"].as_str()))
         .collect();
     let texts: Vec<&str> = contents.iter().map(String::as_str).collect();
-    let embeddings = embed_batch(&texts).await?;
+    let embeddings = embed_batch(pool, &texts).await?;
 
     for (pr, emb) in pending.iter().zip(embeddings.iter()) {
         let content = make_content(pr["title"].as_str().unwrap_or(""), pr["body"].as_str());
@@ -559,7 +559,7 @@ async fn flush_issue_comments(
         .iter()
         .map(|c| c["body"].as_str().unwrap_or(""))
         .collect();
-    let embeddings = embed_batch(&texts).await?;
+    let embeddings = embed_batch(pool, &texts).await?;
 
     for (comment, emb) in pending.iter().zip(embeddings.iter()) {
         let body = comment["body"].as_str().unwrap_or("");
@@ -667,7 +667,7 @@ async fn flush_pr_comments(
         })
         .collect();
     let texts: Vec<&str> = contents.iter().map(String::as_str).collect();
-    let embeddings = embed_batch(&texts).await?;
+    let embeddings = embed_batch(pool, &texts).await?;
 
     for (comment, emb) in pending.iter().zip(embeddings.iter()) {
         let body = comment["body"].as_str().unwrap_or("");

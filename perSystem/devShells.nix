@@ -46,12 +46,14 @@
       AGENTIX_QWEN_TOKENIZER_PATH = qwenFixtures.tokenizer;
       AGENTIX_QWEN_TEMPLATE_PATH = qwenFixtures.template;
       AGENTIX_QWEN_TEST_MODEL = qwenFixtures.model;
+      AGENTIX_QWEN_EMBED_TEST_MODEL = qwenFixtures.embeddingModel;
     };
     devShells.qwen = pkgs.mkShell {
       packages = [toolchain pkgs.pkg-config pkgs.jq];
       AGENTIX_QWEN_TOKENIZER_PATH = qwenFixtures.tokenizer;
       AGENTIX_QWEN_TEMPLATE_PATH = qwenFixtures.template;
       AGENTIX_QWEN_TEST_MODEL = qwenFixtures.model;
+      AGENTIX_QWEN_EMBED_TEST_MODEL = qwenFixtures.embeddingModel;
       LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [pkgs.cudaPackages_12.cuda_nvrtc pkgs.vulkan-loader] + ":/run/opengl-driver/lib";
     };
     devShells.default = pkgs.mkShell {
@@ -100,6 +102,7 @@
         export AGENTIX_QWEN_TOKENIZER_PATH="${qwenFixtures.tokenizer}"
         export AGENTIX_QWEN_TEMPLATE_PATH="${qwenFixtures.template}"
         export AGENTIX_QWEN_TEST_MODEL="${qwenFixtures.model}"
+        export AGENTIX_QWEN_EMBED_TEST_MODEL="${qwenFixtures.embeddingModel}"
         export ORT_DYLIB_PATH="${pkgs.onnxruntime}/lib/libonnxruntime.so"
         export LIBCLANG_PATH="${pkgs.libclang.lib}/lib"
         export CMAKE_GENERATOR="Ninja"

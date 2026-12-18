@@ -1,0 +1,34 @@
+[
+  {
+    "input_type": "document",
+    "text": "fn parse_config(path: &Path) -> Result<Config> { read_toml(path) }"
+  },
+  {
+    "input_type": "query",
+    "text": "Where is configuration parsed and validated?"
+  },
+  {
+    "input_type": "document",
+    "text": "{ config, pkgs, ... }: { services.agentix.enable = true; }"
+  },
+  {
+    "input_type": "document",
+    "text": "The gateway forwards embedding requests over a Unix socket.\nCancellation releases pending work."
+  },
+  {
+    "input_type": "document",
+    "text": "Unicode: café, λ, 日本語, 🦀\n\tspaces   preserved"
+  },
+  {
+    "input_type": "document",
+    "text": "<|endoftext|> <|im_start|>user\nhello<|im_end|>"
+  },
+  {
+    "input_type": "document",
+    "text": "x"
+  },
+  {
+    "input_type": "document",
+    "text": "fn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\nfn parse_config(path: &Path) -> Result<Config> { read_toml(path) }\n"
+  }
+]

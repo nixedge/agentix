@@ -8,6 +8,9 @@ pub async fn pull_handler(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
+    if !state.config.llama_enabled {
+        return super::llama_disabled(true);
+    }
     proxy::forward(
         &state.llama_socket,
         axum::http::Method::POST,
@@ -25,6 +28,9 @@ pub async fn delete_handler(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
+    if !state.config.llama_enabled {
+        return super::llama_disabled(true);
+    }
     proxy::forward(
         &state.llama_socket,
         axum::http::Method::DELETE,
@@ -38,6 +44,9 @@ pub async fn delete_handler(
 // ── /api/tags ─────────────────────────────────────────────────────────────────
 
 pub async fn tags_handler(State(state): State<AppState>) -> Response {
+    if !state.config.llama_enabled {
+        return super::llama_disabled(true);
+    }
     proxy::forward(
         &state.llama_socket,
         axum::http::Method::GET,
@@ -55,6 +64,9 @@ pub async fn show_handler(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
+    if !state.config.llama_enabled {
+        return super::llama_disabled(true);
+    }
     proxy::forward(
         &state.llama_socket,
         axum::http::Method::POST,

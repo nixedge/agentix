@@ -17,21 +17,76 @@ const INITIAL_BACKOFF: Duration = Duration::from_secs(2);
 /// Retries up to MAX_RETRIES times with exponential backoff on transient errors.
 pub async fn embed_batch(texts: &[&str]) -> Result<Vec<Vec<f32>>> {
     let host = std::env::var("OLLAMA_HOST").unwrap_or_else(|_| "http://127.0.0.1:11434".into());
-    let model = std::env::var("EMBED_MODEL")
-        .unwrap_or_else(|_| "hf.co/jinaai/jina-code-embeddings-1.5b-GGUF:Q8_0".into());
-
-    embed_batch_at(&host, &model, texts, INITIAL_BACKOFF).await
+    let profile = agentix_api::embeddings::configured_profile().map_err(anyhow::Error::msg)?;
+    let model = profile
+        .as_ref()
+        .map(|p| p.model_id.clone())
+        .unwrap_or_else(|| {
+            std::env::var("EMBED_MODEL")
+                .unwrap_or_else(|_| "hf.co/jinaai/jina-code-embeddings-1.5b-GGUF:Q8_0".into())
+        });
+    embed_for_profile(&host, &model, texts, profile.as_ref()).await
 }
 
+pub async fn embed_batch_for_store(
+    store: &agentix_store::Store,
+    texts: &[&str],
+) -> Result<Vec<Vec<f32>>> {
+    let host = std::env::var("OLLAMA_HOST").unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+    embed_for_profile(&host, store.model(), texts, store.embedding_profile()).await
+}
+
+async fn embed_for_profile(
+    host: &str,
+    model: &str,
+    texts: &[&str],
+    profile: Option<&agentix_api::embeddings::EmbeddingProfile>,
+) -> Result<Vec<Vec<f32>>> {
+    if profile.is_some() {
+        // Tokenization stays server-side; single inputs avoid guessing aggregate
+        // token budgets from bytes or retrying validation failures.
+        let mut vectors = Vec::with_capacity(texts.len());
+        for &text in texts {
+            vectors.extend(embed_profile_at(host, model, &[text], INITIAL_BACKOFF, profile).await?);
+        }
+        return Ok(vectors);
+    }
+
+    embed_profile_at(host, model, texts, INITIAL_BACKOFF, profile).await
+}
+
+#[cfg(test)]
 async fn embed_batch_at(
     host: &str,
     model: &str,
     texts: &[&str],
     initial_backoff: Duration,
 ) -> Result<Vec<Vec<f32>>> {
+    embed_profile_at(host, model, texts, initial_backoff, None).await
+}
+
+async fn embed_profile_at(
+    host: &str,
+    model: &str,
+    texts: &[&str],
+    initial_backoff: Duration,
+    profile: Option<&agentix_api::embeddings::EmbeddingProfile>,
+) -> Result<Vec<Vec<f32>>> {
+    anyhow::ensure!(
+        profile.is_some() || model != agentix_api::embeddings::QWEN_EMBEDDING_MODEL,
+        "Qwen indexing requires EMBED_PROFILE"
+    );
+    if let Some(profile) = &profile {
+        anyhow::ensure!(
+            profile.model_id == model,
+            "embedding model/profile mismatch"
+        );
+    }
     let body = serde_json::json!({
         "model": model,
         "input": texts,
+        "input_type": "document",
+        "expected_profile_id": profile.as_ref().map(|p| p.id()),
     });
 
     let mut last_err = anyhow!("no attempts made");
@@ -69,7 +124,12 @@ async fn embed_batch_at(
             let detail = resp.text().await.unwrap_or_default();
             let detail = detail.chars().take(1000).collect::<String>();
             let error = anyhow!("Embedding service returned HTTP {status}: {detail}");
-            if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            let retryable = if profile.is_some() {
+                matches!(status.as_u16(), 429 | 502 | 503 | 504)
+            } else {
+                status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+            };
+            if retryable {
                 if attempt < MAX_RETRIES {
                     eprintln!("{error}; retrying ({}/{MAX_RETRIES})", attempt + 1);
                 }
@@ -80,18 +140,42 @@ async fn embed_batch_at(
         }
 
         let data: serde_json::Value = resp.json().await?;
-        let embeddings = data["embeddings"]
+        if let Some(profile) = &profile {
+            anyhow::ensure!(
+                data["profile_id"].as_str() == Some(profile.id().as_str()),
+                "embedding response profile mismatch"
+            );
+        }
+        let embeddings: Vec<Vec<f32>> = data["embeddings"]
             .as_array()
             .context("missing 'embeddings' in Ollama response")?
             .iter()
-            .map(|e| {
+            .map(|e| -> Result<Vec<f32>> {
                 e.as_array()
-                    .unwrap_or(&vec![])
+                    .context("invalid embedding vector")?
                     .iter()
-                    .map(|x| x.as_f64().unwrap_or(0.0) as f32)
+                    .map(|x| {
+                        x.as_f64()
+                            .map(|v| v as f32)
+                            .context("invalid embedding value")
+                    })
                     .collect()
             })
-            .collect();
+            .collect::<Result<_>>()?;
+        anyhow::ensure!(
+            embeddings.len() == texts.len(),
+            "embedding batch length mismatch"
+        );
+        for vector in &embeddings {
+            anyhow::ensure!(
+                !vector.is_empty() && vector.iter().all(|x| x.is_finite()),
+                "invalid embedding values"
+            );
+            if let Some(profile) = &profile {
+                agentix_api::embeddings::validate_vector(vector, profile.dimensions)
+                    .map_err(anyhow::Error::msg)?;
+            }
+        }
 
         return Ok(embeddings);
     }
@@ -99,101 +183,45 @@ async fn embed_batch_at(
     Err(last_err.context(format!("Ollama request failed after {MAX_RETRIES} retries")))
 }
 
-/// Ensure the embed model is available locally, pulling it from the registry if needed.
-/// Logs progress to stderr. Should be called once before starting ingest.
 pub async fn ensure_embed_model() -> Result<()> {
     let host = std::env::var("OLLAMA_HOST").unwrap_or_else(|_| "http://127.0.0.1:11434".into());
-    let model = std::env::var("EMBED_MODEL")
-        .unwrap_or_else(|_| "hf.co/jinaai/jina-code-embeddings-1.5b-GGUF:Q8_0".into());
-
-    // Probe with a minimal embed — fast if model is already loaded.
-    let probe = client()
-        .post(format!("{host}/api/embed"))
-        .json(&serde_json::json!({"model": model, "input": [""]}))
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await;
-
-    let needs_pull = match probe {
-        Ok(r) if r.status().is_success() => return Ok(()), // already available
-        Ok(r) if r.status().as_u16() == 404 => true,
-        Ok(_) => true, // any other error — try pulling anyway
-        Err(_) => return Err(anyhow!("Ollama unreachable at {host}")),
-    };
-
-    if needs_pull {
-        eprintln!(
-            "[agentic-nix] Embed model '{model}' not found locally — pulling from registry..."
-        );
-
-        // Stream the pull so we can log progress milestones.
-        let mut resp = client()
-            .post(format!("{host}/api/pull"))
-            .json(&serde_json::json!({"model": model, "stream": true}))
-            .timeout(Duration::from_secs(1800)) // 30 min — large model
-            .send()
-            .await
-            .context("Ollama pull request failed")?;
-
-        let mut last_status = String::new();
-        let mut buf = Vec::new();
-
-        while let Some(chunk) = resp.chunk().await? {
-            buf.extend_from_slice(&chunk);
-            // Each newline-delimited JSON object is one progress event.
-            while let Some(nl) = buf.iter().position(|&b| b == b'\n') {
-                let line: Vec<u8> = buf.drain(..=nl).collect();
-                if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&line) {
-                    let status = val["status"].as_str().unwrap_or("").to_string();
-                    if status != last_status {
-                        if let (Some(completed), Some(total)) =
-                            (val["completed"].as_u64(), val["total"].as_u64())
-                        {
-                            let pct = completed * 100 / total.max(1);
-                            eprintln!("  {status}: {pct}%");
-                        } else {
-                            eprintln!("  {status}");
-                        }
-                        last_status = status;
-                    }
-                }
-            }
-        }
-
-        eprintln!("[agentic-nix] Pull complete: {model}");
-    }
-
-    // Check whether the model landed on GPU.
-    if let Ok(resp) = client()
-        .get(format!("{host}/api/ps"))
-        .timeout(Duration::from_secs(5))
-        .send()
-        .await
+    if let Some(profile) =
+        agentix_api::embeddings::configured_profile().map_err(anyhow::Error::msg)?
     {
-        if let Ok(data) = resp.json::<serde_json::Value>().await {
-            let on_cpu = data["models"]
-                .as_array()
-                .map(|ms| {
-                    ms.iter().any(|m| {
-                        m["size"].as_u64().unwrap_or(0) > 0
-                            && m["size_vram"].as_u64().unwrap_or(0) == 0
-                    })
-                })
-                .unwrap_or(false);
-            if on_cpu {
-                eprintln!(
-                    "WARNING: Ollama embed model is running on CPU (size_vram=0). \
-                     Indexing will be slow. Check GPU/CUDA configuration."
-                );
-            }
-        }
+        let response = client()
+            .get(format!("{host}/v1/embedding-profiles"))
+            .timeout(Duration::from_secs(30))
+            .send()
+            .await?;
+        let status = response.status();
+        anyhow::ensure!(
+            status.is_success(),
+            "Embedding readiness returned HTTP {status}"
+        );
+        let capabilities: serde_json::Value = response.json().await?;
+        anyhow::ensure!(
+            capabilities["version"] == 1 && capabilities["state"] == "ready",
+            "Embedding role is not ready"
+        );
+        let expected = profile.id();
+        let matched = capabilities["profiles"].as_array().is_some_and(|profiles| {
+            profiles.iter().any(|p| {
+                p["profile_id"].as_str() == Some(expected.as_str())
+                    && p["profile"] == serde_json::json!(profile)
+            })
+        });
+        anyhow::ensure!(matched, "Embedding readiness profile mismatch");
+        return Ok(());
     }
-
+    // Legacy services have no profile discovery. A nonempty probe checks the
+    // actual route; any failure remains visible instead of initiating a download.
+    embed_batch(&["embedding readiness probe"]).await?;
     Ok(())
 }
 
 /// Prepare bounded embedding batches before committing any file in the group.
 pub async fn embed_records(
+    store: &agentix_store::Store,
     mut records: Vec<agentix_store::Record>,
 ) -> Result<Vec<agentix_store::Record>> {
     let mut jobs = tokio::task::JoinSet::new();
@@ -209,9 +237,10 @@ pub async fn embed_records(
                     .context("missing content")
             })
             .collect::<Result<Vec<_>>>()?;
+        let store = store.clone();
         jobs.spawn(async move {
             let refs = texts.iter().map(String::as_str).collect::<Vec<_>>();
-            let vectors = embed_batch(&refs).await?;
+            let vectors = embed_batch_for_store(&store, &refs).await?;
             anyhow::ensure!(
                 vectors.len() == texts.len(),
                 "embedding service returned an incorrect batch length"
@@ -257,7 +286,7 @@ pub async fn flush_files(
         files.push((file, batch.len()));
         records.append(&mut batch);
     }
-    let records = embed_records(records).await.with_context(|| {
+    let records = embed_records(store, records).await.with_context(|| {
         let paths = files
             .iter()
             .map(|(file, _)| file.as_str())
