@@ -21,6 +21,8 @@ use axum::{
 use std::{path::PathBuf, sync::Arc};
 use tower_http::trace::TraceLayer;
 
+const EMBEDDING_FALLBACK_HEADER: &str = "x-agentix-embedding-fallback";
+
 #[derive(Clone)]
 pub struct AppState {
     pub model_router: Arc<ModelRouter>,
@@ -137,24 +139,12 @@ async fn embeddings_handler(
     )
     .await;
 
-    if resp.status() == StatusCode::SERVICE_UNAVAILABLE {
-        let url = format!("{}/v1/embeddings", state.config.ollama_base_url);
-        tracing::info!(model = %model, ollama_url = %url, "llama socket unavailable, falling back to Ollama");
-        return match state
-            .http
-            .post(&url)
-            .header("content-type", "application/json")
-            .body(body)
-            .send()
-            .await
-        {
-            Ok(r) => openai_proxy::relay_response(r).await,
-            Err(e) => (
-                StatusCode::BAD_GATEWAY,
-                format!("embeddings proxy error: {e}"),
-            )
-                .into_response(),
-        };
+    if resp
+        .extensions()
+        .get::<proxy::BackendUnavailable>()
+        .is_some()
+    {
+        return embedding_fallback(&state, &headers, body, "/v1/embeddings", resp).await;
     }
 
     resp
@@ -169,26 +159,51 @@ async fn ollama_embed_handler(
         &state.llama_socket,
         axum::http::Method::POST,
         "/api/embed",
-        headers,
+        headers.clone(),
         Body::from(body.clone()),
     )
     .await;
 
-    if resp.status() == StatusCode::SERVICE_UNAVAILABLE {
-        let url = format!("{}/api/embed", state.config.ollama_base_url);
-        return match state
-            .http
-            .post(&url)
-            .header("content-type", "application/json")
-            .body(body)
-            .send()
-            .await
-        {
-            Ok(r) => openai_proxy::relay_response(r).await,
-            Err(e) => (StatusCode::BAD_GATEWAY, format!("embed proxy error: {e}")).into_response(),
-        };
+    if resp
+        .extensions()
+        .get::<proxy::BackendUnavailable>()
+        .is_some()
+    {
+        return embedding_fallback(&state, &headers, body, "/api/embed", resp).await;
     }
     resp
+}
+
+async fn embedding_fallback(
+    state: &AppState,
+    headers: &HeaderMap,
+    body: axum::body::Bytes,
+    path: &str,
+    unavailable: Response,
+) -> Response {
+    // The fallback URL can resolve back to this gateway, including through aliases.
+    // Bound the entire fallback chain so a missing backend cannot exhaust sockets.
+    if headers.contains_key(EMBEDDING_FALLBACK_HEADER) {
+        tracing::warn!(path, "refusing repeated embedding fallback");
+        return unavailable;
+    }
+    let url = format!("{}{path}", state.config.ollama_base_url);
+    match state
+        .http
+        .post(&url)
+        .header("content-type", "application/json")
+        .header(EMBEDDING_FALLBACK_HEADER, "1")
+        .body(body)
+        .send()
+        .await
+    {
+        Ok(response) => openai_proxy::relay_response(response).await,
+        Err(error) => (
+            StatusCode::BAD_GATEWAY,
+            format!("embedding fallback to {url} failed: {error:#}"),
+        )
+            .into_response(),
+    }
 }
 
 async fn messages_handler(
@@ -275,6 +290,139 @@ async fn models_handler(State(state): State<AppState>) -> impl IntoResponse {
     }
 
     axum::Json(serde_json::json!({ "object": "list", "data": models }))
+}
+
+#[cfg(test)]
+mod embedding_tests {
+    use super::*;
+    use anyhow::Result;
+    use axum::middleware::{self, Next};
+    use std::{
+        sync::atomic::{AtomicUsize, Ordering},
+        time::Duration,
+    };
+    use tokio::{
+        net::{TcpListener, UnixListener},
+        time::timeout,
+    };
+
+    fn count_requests(app: Router, calls: Arc<AtomicUsize>) -> Router {
+        app.layer(middleware::from_fn(
+            move |request: axum::extract::Request, next: Next| {
+                let calls = calls.clone();
+                async move {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    next.run(request).await
+                }
+            },
+        ))
+    }
+
+    #[tokio::test]
+    async fn self_referencing_fallback_is_bounded_for_both_embedding_apis() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let host = format!("http://{}", listener.local_addr()?);
+        let mut config = Config::from_env();
+        config.llama_socket = temp.path().join("missing.sock");
+        config.ollama_base_url = host.clone();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let app = count_requests(router(Arc::new(ModelRouter::new()), config)?, calls.clone());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await });
+        let client = reqwest::Client::new();
+        for path in ["/api/embed", "/v1/embeddings"] {
+            for _ in 0..16 {
+                let before = calls.load(Ordering::Relaxed);
+                let (status, body) = timeout(Duration::from_secs(1), async {
+                    let response = client
+                        .post(format!("{host}{path}"))
+                        .json(&serde_json::json!({"model":"fixture", "input":["sample"]}))
+                        .send()
+                        .await?;
+                    Ok::<_, anyhow::Error>((response.status(), response.text().await?))
+                })
+                .await??;
+                assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+                assert!(body.contains("backend unavailable"));
+                assert_eq!(calls.load(Ordering::Relaxed) - before, 2);
+            }
+        }
+        task.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn backend_capacity_errors_are_relayed_without_fallback() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let socket = temp.path().join("llama.sock");
+        let listener = UnixListener::bind(&socket)?;
+        let worker = Router::new().fallback(|| async {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [("retry-after", "3")],
+                "GPU capacity: busy",
+            )
+        });
+        let worker_task = tokio::spawn(async move { axum::serve(listener, worker).await });
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let host = format!("http://{}", listener.local_addr()?);
+        let mut config = Config::from_env();
+        config.llama_socket = socket;
+        config.ollama_base_url = host.clone();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let app = count_requests(router(Arc::new(ModelRouter::new()), config)?, calls.clone());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await });
+        let client = reqwest::Client::new();
+        for path in ["/api/embed", "/v1/embeddings"] {
+            let before = calls.load(Ordering::Relaxed);
+            let response = client
+                .post(format!("{host}{path}"))
+                .json(&serde_json::json!({"model":"fixture", "input":["sample"]}))
+                .send()
+                .await?;
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(response.headers()["retry-after"], "3");
+            assert_eq!(response.text().await?, "GPU capacity: busy");
+            assert_eq!(calls.load(Ordering::Relaxed) - before, 1);
+        }
+        task.abort();
+        worker_task.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn separate_ollama_upstream_still_works() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let upstream = format!("http://{}", listener.local_addr()?);
+        let worker =
+            Router::new().fallback(|headers: HeaderMap, body: axum::body::Bytes| async move {
+                assert_eq!(headers[EMBEDDING_FALLBACK_HEADER], "1");
+                ([("content-type", "application/json")], body)
+            });
+        let worker_task = tokio::spawn(async move { axum::serve(listener, worker).await });
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let host = format!("http://{}", listener.local_addr()?);
+        let mut config = Config::from_env();
+        config.llama_socket = temp.path().join("missing.sock");
+        config.ollama_base_url = upstream;
+        let app = router(Arc::new(ModelRouter::new()), config)?;
+        let task = tokio::spawn(async move { axum::serve(listener, app).await });
+        let client = reqwest::Client::new();
+        let input = serde_json::json!({"model":"fixture", "input":["sample"]});
+        for path in ["/api/embed", "/v1/embeddings"] {
+            let response = client
+                .post(format!("{host}{path}"))
+                .json(&input)
+                .send()
+                .await?;
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.json::<serde_json::Value>().await?, input);
+        }
+        task.abort();
+        worker_task.abort();
+        Ok(())
+    }
 }
 
 #[cfg(test)]

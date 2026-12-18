@@ -348,7 +348,7 @@ impl CodeSearchServer {
             Ok(v) => v,
             Err(e) => {
                 return Ok(CallToolResult::success(vec![Content::text(format!(
-                    "Embedding failed (is Ollama running?): {e}"
+                    "Embedding failed: {e:#}"
                 ))]));
             }
         };
@@ -471,7 +471,7 @@ impl CodeSearchServer {
             Ok(v) => v,
             Err(e) => {
                 return Ok(CallToolResult::success(vec![Content::text(format!(
-                    "Embedding failed (is Ollama running?): {e}"
+                    "Embedding failed: {e:#}"
                 ))]));
             }
         };
@@ -521,7 +521,7 @@ impl CodeSearchServer {
             Ok(v) => v,
             Err(e) => {
                 return Ok(CallToolResult::success(vec![Content::text(format!(
-                    "Embedding failed (is Ollama running?): {e}"
+                    "Embedding failed: {e:#}"
                 ))]));
             }
         };
