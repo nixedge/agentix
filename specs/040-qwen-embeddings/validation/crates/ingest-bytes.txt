@@ -1,0 +1,3 @@
+Fetching https://static.crates.io/crates/bytes/bytes-1.12.1.crate
+Fetched bytes-1.12.1 (75667 bytes). Extracting...
+Done. Indexed 604 chunks (0 files unchanged).

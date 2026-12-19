@@ -41,6 +41,14 @@ This is a functional smoke test, not a retrieval benchmark. All-six-collection m
 
 During the sustained workload, a separate 20-request bulk burst admitted eight requests and rejected twelve with `503 embedding_busy` and `Retry-After: 1` (`overload.json`). Every admitted request completed and the ordinary query/document workload continued.
 
+### Published Rust crate indexing
+
+On 2026-12-19 UTC, the final Nix-built indexer downloaded and indexed the Cargo.lock versions of three actual crates into a separate fresh local Qwen store: bytes 1.12.1 (34 files, 604 chunks), smallvec 1.15.2 (six files, 267 chunks), and slab 0.4.12 (seven files, 146 chunks). All 1,017 chunks used the pinned real CUDA embedding model through the loopback gateway, with llama disabled and both worker roles admitted by the GPU coordinator. Repeating slab ingestion recognized its completion marker and skipped reindexing.
+
+Scoped hybrid searches through the Nix-built MCP binary's CLI returned byte-buffer splitting tests and Bytes documentation, SmallVec's inline/spill documentation, and Slab::vacant_entry respectively. These are three manually inspected functional queries, not a measured retrieval benchmark or a test of the installed production MCP connection. `crates/` preserves the ingestion, inventory, search, and final readiness evidence.
+
+Thirteen one-token chat requests completed in the same CUDA worker during the crate ingestion interval (`crates/concurrent-fixture-chat.json`). This exercises both execution paths making progress together with actual embedding work and GPU admission. Chat uses the synthetic fixture, so it cannot establish full production-chat coexistence. Both roles keep separate state, threads, and request admission; GPU capacity and correct memory plans remain prerequisites. The embedding role ended ready with all nine request slots available. Test-owned worker, gateway, and coordinator processes were stopped afterward; production was unchanged.
+
 A separate CPU fixture worker was launched with a deliberate embedding-tokenizer checksum mismatch. Its embedding role reported `failed`, embedding requests returned `503 model_not_ready`, and chat still returned 200 (`startup-failure.json`). The failure log identified the checksum mismatch; no embedding GPU allocation was attempted.
 
 ## Sustained local workload

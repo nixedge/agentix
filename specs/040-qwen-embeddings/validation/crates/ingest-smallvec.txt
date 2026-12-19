@@ -1,0 +1,3 @@
+Fetching https://static.crates.io/crates/smallvec/smallvec-1.15.2.crate
+Fetched smallvec-1.15.2 (34899 bytes). Extracting...
+Done. Indexed 267 chunks (0 files unchanged).

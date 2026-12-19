@@ -1,0 +1,1 @@
+Crate slab-0.4.12 already indexed (146 chunks). Use --force to re-index.

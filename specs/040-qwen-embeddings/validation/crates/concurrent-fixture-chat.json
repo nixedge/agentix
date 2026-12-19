@@ -1,0 +1,279 @@
+{
+  "count": 13,
+  "all_have_one_choice": true,
+  "responses": [
+    {
+      "choices": [
+        {
+          "finish_reason": "length",
+          "index": 0,
+          "message": {
+            "content": "K",
+            "role": "assistant"
+          }
+        }
+      ],
+      "created": 1797652145,
+      "id": "chatcmpl-3e1ce9119abc4cb882daea8ee0fd2cd1",
+      "model": "qwen3.8-flash-next",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 1,
+        "prompt_tokens": 15,
+        "total_tokens": 16
+      }
+    },
+    {
+      "choices": [
+        {
+          "finish_reason": "length",
+          "index": 0,
+          "message": {
+            "content": "K",
+            "role": "assistant"
+          }
+        }
+      ],
+      "created": 1797652147,
+      "id": "chatcmpl-441e3ea509514022ad66026a4fcdafe3",
+      "model": "qwen3.8-flash-next",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 1,
+        "prompt_tokens": 15,
+        "total_tokens": 16
+      }
+    },
+    {
+      "choices": [
+        {
+          "finish_reason": "length",
+          "index": 0,
+          "message": {
+            "content": "K",
+            "role": "assistant"
+          }
+        }
+      ],
+      "created": 1797652166,
+      "id": "chatcmpl-9ebebbd3697a4363a573cfc8aa82cf67",
+      "model": "qwen3.8-flash-next",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 1,
+        "prompt_tokens": 15,
+        "total_tokens": 16
+      }
+    },
+    {
+      "choices": [
+        {
+          "finish_reason": "length",
+          "index": 0,
+          "message": {
+            "content": "K",
+            "role": "assistant"
+          }
+        }
+      ],
+      "created": 1797652168,
+      "id": "chatcmpl-a7d6ada54deb43b1913cba13df132c4b",
+      "model": "qwen3.8-flash-next",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 1,
+        "prompt_tokens": 15,
+        "total_tokens": 16
+      }
+    },
+    {
+      "choices": [
+        {
+          "finish_reason": "length",
+          "index": 0,
+          "message": {
+            "content": "K",
+            "role": "assistant"
+          }
+        }
+      ],
+      "created": 1797652170,
+      "id": "chatcmpl-a34b64613afb40b687679c6718700046",
+      "model": "qwen3.8-flash-next",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 1,
+        "prompt_tokens": 15,
+        "total_tokens": 16
+      }
+    },
+    {
+      "choices": [
+        {
+          "finish_reason": "length",
+          "index": 0,
+          "message": {
+            "content": "K",
+            "role": "assistant"
+          }
+        }
+      ],
+      "created": 1797652149,
+      "id": "chatcmpl-bdfadaeffdac401a8c8d6478783f6a8c",
+      "model": "qwen3.8-flash-next",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 1,
+        "prompt_tokens": 15,
+        "total_tokens": 16
+      }
+    },
+    {
+      "choices": [
+        {
+          "finish_reason": "length",
+          "index": 0,
+          "message": {
+            "content": "K",
+            "role": "assistant"
+          }
+        }
+      ],
+      "created": 1797652151,
+      "id": "chatcmpl-8c01cd344fb344f4aa5fb0abefd0678e",
+      "model": "qwen3.8-flash-next",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 1,
+        "prompt_tokens": 15,
+        "total_tokens": 16
+      }
+    },
+    {
+      "choices": [
+        {
+          "finish_reason": "length",
+          "index": 0,
+          "message": {
+            "content": "K",
+            "role": "assistant"
+          }
+        }
+      ],
+      "created": 1797652153,
+      "id": "chatcmpl-11f576380bce4b61b316fcd715179710",
+      "model": "qwen3.8-flash-next",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 1,
+        "prompt_tokens": 15,
+        "total_tokens": 16
+      }
+    },
+    {
+      "choices": [
+        {
+          "finish_reason": "length",
+          "index": 0,
+          "message": {
+            "content": "K",
+            "role": "assistant"
+          }
+        }
+      ],
+      "created": 1797652156,
+      "id": "chatcmpl-907b5363e31b429984c73c8e803ca789",
+      "model": "qwen3.8-flash-next",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 1,
+        "prompt_tokens": 15,
+        "total_tokens": 16
+      }
+    },
+    {
+      "choices": [
+        {
+          "finish_reason": "length",
+          "index": 0,
+          "message": {
+            "content": "K",
+            "role": "assistant"
+          }
+        }
+      ],
+      "created": 1797652158,
+      "id": "chatcmpl-c7f938c2aa55488fbf3423b94b4239c0",
+      "model": "qwen3.8-flash-next",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 1,
+        "prompt_tokens": 15,
+        "total_tokens": 16
+      }
+    },
+    {
+      "choices": [
+        {
+          "finish_reason": "length",
+          "index": 0,
+          "message": {
+            "content": "K",
+            "role": "assistant"
+          }
+        }
+      ],
+      "created": 1797652160,
+      "id": "chatcmpl-1f2b68c5a62c470cacc840161b3bb48e",
+      "model": "qwen3.8-flash-next",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 1,
+        "prompt_tokens": 15,
+        "total_tokens": 16
+      }
+    },
+    {
+      "choices": [
+        {
+          "finish_reason": "length",
+          "index": 0,
+          "message": {
+            "content": "K",
+            "role": "assistant"
+          }
+        }
+      ],
+      "created": 1797652162,
+      "id": "chatcmpl-29c24e4987304e19b133f62783bc657f",
+      "model": "qwen3.8-flash-next",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 1,
+        "prompt_tokens": 15,
+        "total_tokens": 16
+      }
+    },
+    {
+      "choices": [
+        {
+          "finish_reason": "length",
+          "index": 0,
+          "message": {
+            "content": "K",
+            "role": "assistant"
+          }
+        }
+      ],
+      "created": 1797652164,
+      "id": "chatcmpl-e9051e28e1394dac9ab36dde3f8220b3",
+      "model": "qwen3.8-flash-next",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 1,
+        "prompt_tokens": 15,
+        "total_tokens": 16
+      }
+    }
+  ]
+}

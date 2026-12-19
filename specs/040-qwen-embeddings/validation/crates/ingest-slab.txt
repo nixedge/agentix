@@ -1,0 +1,3 @@
+Fetching https://static.crates.io/crates/slab/slab-0.4.12.crate
+Fetched slab-0.4.12 (19080 bytes). Extracting...
+Done. Indexed 146 chunks (0 files unchanged).
